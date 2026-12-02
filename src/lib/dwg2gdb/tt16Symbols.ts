@@ -37,3 +37,22 @@ export const SECTION_TITLES: Record<number, string> = {
 export const LAND_USE_SECTIONS = [2, 3, 4, 5, 6, 7];
 
 export const symbolsOfSection = (n: number): Tt16Symbol[] => TT16_SYMBOLS.filter((s) => s.section === n);
+
+const isLandSymbol = (s: Tt16Symbol) => s.kind === 'A' && s.target === 'ChucNangSuDungDat_A' && !!s.landUse;
+
+/**
+ * phanLoai of a land-use area as hosoquyhoach.gis.vn checks it: the symbol name of Phụ lục I in the Mục the drawing
+ * follows ("Đất trồng trọt khác" in Mục 7), not the ChucNangSuDungDatM1 label the colours are classified with ("Đất
+ * trồng cây hàng năm khác"). `preferred` = the symbol the hatches were drawn for, used when it names this land use
+ * (two symbols of a Mục can share one). null = the Mục has no symbol for it (the label stays).
+ */
+export function appendixName(section: number, landUse: string, preferred?: string | null): string | null {
+  const own = symbolsOfSection(section).filter((s) => isLandSymbol(s) && s.landUse === landUse);
+  if (!own.length) return null;
+  return own.find((s) => s.name === preferred)?.name ?? own[0].name;
+}
+
+/** The land use label a Phụ lục I symbol name stands for (the inverse of appendixName); null = not a symbol name. */
+export function landUseOfAppendixName(name: string): string | null {
+  return TT16_SYMBOLS.find((s) => isLandSymbol(s) && s.name === name)?.landUse ?? null;
+}

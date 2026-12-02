@@ -220,7 +220,8 @@ function labeling(c: ClassData): string {
   const placement = c.geom === 'A' ? 1 : c.geom === 'L' ? 2 : 0;
   return (
     `<labeling type="simple"><settings calloutType="simple">` +
-    `<text-style fieldName="tenDoiTuong" isExpression="0" fontFamily="Arial" namedStyle="Regular" fontSize="8" fontSizeUnit="Point" fontWeight="50" fontItalic="0" textColor="20,20,20,255" textOpacity="1" multilineHeight="1" allowHtml="0" capitalization="0" previewBkgrdColor="255,255,255,255" blendMode="0">` +
+    // Only the names the drawing gives: a feature without one is written with its phanLoai as tenDoiTuong (plan.ts).
+    `<text-style fieldName="${esc('if("tenDoiTuong" = "phanLoai", NULL, "tenDoiTuong")')}" isExpression="1" fontFamily="Arial" namedStyle="Regular" fontSize="8" fontSizeUnit="Point" fontWeight="50" fontItalic="0" textColor="20,20,20,255" textOpacity="1" multilineHeight="1" allowHtml="0" capitalization="0" previewBkgrdColor="255,255,255,255" blendMode="0">` +
     `<families/><text-buffer bufferDraw="1" bufferSize="0.8" bufferSizeUnits="MM" bufferColor="255,255,255,255" bufferOpacity="1" bufferJoinStyle="128" bufferNoFill="1" bufferBlendMode="0"/>` +
     `<text-mask maskEnabled="0"/><background shapeDraw="0"/><shadow shadowDraw="0"/><substitutions/></text-style>` +
     `<text-format wrapChar="" autoWrapLength="18" useMaxLineLengthForAutoWrap="1" multilineAlign="3" leftDirectionSymbol="&lt;" rightDirectionSymbol="&gt;" addDirectionSymbol="0" placeDirectionSymbol="0" reverseDirectionSymbol="0" formatNumbers="0" decimals="3" plussign="0"/>` +

@@ -6,6 +6,7 @@
 // Pure (no DOM): runs in the workers and in Node.
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
+import { defaultTenDoiTuong } from '@/lib/dwg2gdb/plan';
 import { auditNote, auditTopology, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './catalog';
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
@@ -210,6 +211,7 @@ export function fixSourceTopology(sources: { key: string; name: string; database
   const layers: FixedLayer[] = [];
   const overrides = new Map<string, Map<string, string>>();
   const notes: string[] = [];
+  let named = 0;
   for (const r of read) {
     const usable = r.classes.filter((c) => !ranhWkt || !c.meta.wkt || sameSr(c.meta.wkt, ranhWkt));
     if (!usable.some((c) => c.tc.features.length)) continue;
@@ -223,9 +225,13 @@ export function fixSourceTopology(sources: { key: string; name: string; database
     for (const c of usable) {
       const was = before.get(c.tc)!;
       const now = c.tc.features as RowFeature[];
-      const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry));
-      if (!changed) continue;
       const oid = c.meta.fields.find((f) => f.type === 'objectid')?.name;
+      // tenDoiTuong is required (hosoquyhoach.gis.vn): an empty one gets the name of what the feature is.
+      const nameField = c.meta.fields.find((f) => f.name.toLowerCase() === 'tendoituong' && f.type === 'string')?.name;
+      const kindField = c.meta.fields.find((f) => f.name.toLowerCase() === 'phanloai' && f.type === 'string')?.name;
+      const unnamed = (f: RowFeature) => !!nameField && !!f.row && !String(f.row[nameField] ?? '').trim();
+      const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry) || unnamed(f));
+      if (!changed) continue;
       const keep = c.meta.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !/^shape_(length|area)$/i.test(f.name));
       // A feature split by the fix (separate polygons, a road cut at a crossing) keeps its OBJECTID on its first piece;
       // the other pieces get new ones after the class's last.
@@ -242,6 +248,11 @@ export function fixSourceTopology(sources: { key: string; name: string; database
             const n = fd.name.toLowerCase();
             if (n === 'dientich' && f.geometry.type === 'MultiPolygon') props[fd.name] = Math.round(multiArea(f.geometry.coordinates) * 1000) / 1000;
             if (n === 'chieudai' && f.geometry.type === 'MultiLineString') props[fd.name] = Math.round(lineLen(f.geometry.coordinates) * 100) / 100;
+          }
+          if (nameField && unnamed(f)) {
+            const kind = kindField ? f.row![kindField] : null;
+            props[nameField] = defaultTenDoiTuong({ db: r.db, cls: c.meta.name }, { phanLoai: typeof kind === 'string' ? kind : null });
+            named++;
           }
           let id = oid ? f.row![oid] : undefined;
           if (oid) {
@@ -261,6 +272,8 @@ export function fixSourceTopology(sources: { key: string; name: string; database
       overrides.get(r.src.key)!.set(c.meta.name.toLowerCase(), fileName.replace(/\.geojson$/, ''));
     }
     for (const n of topologyNotes(stats)) notes.push(`${r.db}: ${n}`);
+    if (named) notes.push(`${r.db}: điền tenDoiTuong cho ${named} đối tượng chưa có tên (theo phanLoai / tên lớp)`);
+    named = 0;
     const skipped = r.classes.length - usable.length;
     if (skipped) notes.push(`${r.db}: ${skipped} lớp khác hệ tọa độ với ranh quy hoạch — chưa sửa topology`);
   }

@@ -55,3 +55,18 @@ describe('vniToUnicode — fixture strings', () => {
     expect(vniToUnicode(toVni(s.toUpperCase()))).toBe(s.toUpperCase());
   });
 });
+
+describe('vniToUnicode — a tone typed after a consonant', () => {
+  // Bình Phú, NENKS.dwg: the drafter pressed the nặng key twice ("THAÏNHÏ"); hosoquyhoach.gis.vn reported the
+  // leftover Ï as a font error. The misspellings of the drawing itself (LÒNG, CHƠ) stay as drawn.
+  it('drops it when the syllable already has a tone', () => {
+    expect(vniToUnicode('NHAØ LOØNG CHÔ PHÖÔNG THAÏNHÏ')).toBe('NHÀ LÒNG CHƠ PHƯƠNG THẠNH');
+  });
+  it('puts it on the vowel when the syllable has none', () => {
+    expect(vniToUnicode('THANHÏ')).toBe('THẠNH');
+    expect(vniToUnicode('PHÖÔNGØ')).toBe('PHƯỜNG');
+  });
+  it('leaves symbols that are not after a letter alone', () => {
+    expect(vniToUnicode('ÑÖÔØNG OÁNG Ø140')).toBe('ĐƯỜNG ỐNG Ø140');
+  });
+});

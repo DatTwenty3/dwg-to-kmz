@@ -340,7 +340,7 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
   const Gdal = await gdal();
 
   // Stage 1: GeoJSON → <CSDL>.gdb with the classes that have data.
-  const s1 = planStage1(built.classes, tt16Wkt(req.lon0, req.zone));
+  const s1 = planStage1(built.classes, tt16Wkt(req.lon0, req.zone), { planUnit: planUnitFromTitle(req.projectTitle) });
   const o1 = await openAll(
     Gdal,
     s1.inputs.map((i) => new File([i.json], i.fileName, { type: 'application/geo+json' })),

@@ -167,8 +167,9 @@ describe('symbol of a category by its land use', () => {
     const m = initialMapping(a, null);
     const built = buildFeatures([{ id: 'd1', name: 'QH06.dwg', doc: d, inside: a.inside.get('d1')!, color: colorContexts(a).get('d1') }], m, { boundary: null, sourceInGhiChu: false });
     const styles = built.classes.find((c) => c.target === LAND_USE)!.styles;
-    // Cemetery: grey (số 251), found by the name of the land use in Mục 7. Rice: by its colour.
-    expect(styles.find((s) => s.phanLoai === 'Đất nghĩa trang, nhà tang lễ')?.symbol).toMatchObject({ section: 7, aci: 251 });
+    // Cemetery: grey (số 251), found by the name of the land use in Mục 7. Rice: by its colour. phanLoai is then the
+    // symbol name of Mục 7 ("Đất nghĩa trang, nhà tang lễ" → "Đất nghĩa trang, nghĩa địa").
+    expect(styles.find((s) => s.phanLoai === 'Đất nghĩa trang, nghĩa địa')?.symbol).toMatchObject({ section: 7, aci: 251 });
     expect(styles.find((s) => s.phanLoai === 'Đất trồng lúa')?.symbol).toMatchObject({ section: 7, aci: 3 });
   });
 });

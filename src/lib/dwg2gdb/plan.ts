@@ -6,6 +6,7 @@ import type { NormalizePlan, NormalizeStep } from '@/lib/gdb/normalize';
 import { domainCode, schemaClass } from '@/lib/gdb/tt16Schema';
 import type { ClassData, GeoJsonGeometry, GisFeature } from './features';
 import { LAND_USE_M1 } from './suggest';
+import { landUseOfAppendixName } from './tt16Symbols';
 
 /** Level of an administrative unit for the LoaiTenDVHC domain (1 tỉnh, 2 huyện, 3 xã); ấp/khu phố have none. */
 function adminLevel(kind: string | null): string | null {
@@ -40,7 +41,9 @@ export function templateAttributes(c: Pick<ClassData, 'db' | 'cls' | 'geom'>, f:
       // HienTrang writes "ChieuDai" for bridges, the other classes "chieuDai".
       out[field.name] = Math.round(lineLength(f.geometry) * 100) / 100;
     } else if (field.domain && f.phanLoai) {
-      const label = field.domain === 'ChucNangSuDungDatM1' ? (LAND_USE_M1[f.phanLoai] ?? f.phanLoai) : f.phanLoai;
+      // phanLoai of a land-use area is the Phụ lục I symbol name (features.ts appendixNames); the domain needs its label.
+      const land = f.landUse ?? landUseOfAppendixName(f.phanLoai) ?? f.phanLoai;
+      const label = field.domain === 'ChucNangSuDungDatM1' ? (LAND_USE_M1[land] ?? land) : f.phanLoai;
       const code = domainCode(c.db, field.domain, label);
       if (code !== null) out[field.name] = code;
     }
@@ -48,14 +51,46 @@ export function templateAttributes(c: Pick<ClassData, 'db' | 'cls' | 'geom'>, f:
   return out;
 }
 
+/** "XÃ BÌNH PHÚ" → "xã Bình Phú". */
+function unitName(unit: string): string {
+  const words = unit.replace(/\s+/g, ' ').trim().normalize('NFC').toLocaleLowerCase('vi').split(' ');
+  const prefix = words[0] === 'thị' && words[1] === 'trấn' ? 2 : /^(xã|phường|đặc)$/.test(words[0]) ? (words[0] === 'đặc' ? 2 : 1) : 0;
+  return words.map((w, i) => (i < prefix ? w : w.charAt(0).toLocaleUpperCase('vi') + w.slice(1))).join(' ');
+}
+
+/**
+ * tenDoiTuong of a feature the drawing gives no name for. hosoquyhoach.gis.vn reports an empty tenDoiTuong as an error
+ * (a required field), so it gets the name of what it is: its phanLoai ("Đất trồng lúa", "Đường dây 22 kV"), the
+ * planning boundary the plan's unit ("Ranh giới quy hoạch xã Bình Phú"), otherwise the class alias. A generic name —
+ * the QGIS project does not label these (qgis.ts).
+ */
+export function defaultTenDoiTuong(c: Pick<ClassData, 'db' | 'cls'>, f: Pick<GisFeature, 'phanLoai'>, planUnit?: string | null): string {
+  const name =
+    c.cls === 'RanhGioiQuyHoach_A' && planUnit
+      ? `Ranh giới quy hoạch ${unitName(planUnit)}`
+      : f.phanLoai?.trim() || schemaClass(c.db, c.cls)?.alias || c.cls.replace(/_[APL]$/, '');
+  return name.slice(0, 100);
+}
+
+export interface Stage1Options {
+  /** Unit of the plan ("XÃ BÌNH PHÚ", planUnitFromTitle) — names the planning boundary. */
+  planUnit?: string | null;
+}
+
 /** GeoJSON text of a class (coordinates in VN-2000 metres; the CRS is assigned with -a_srs). */
-export function classGeoJson(c: ClassData): string {
+export function classGeoJson(c: ClassData, o: Stage1Options = {}): string {
   return JSON.stringify({
     type: 'FeatureCollection',
     features: c.features.map((f, i) => ({
       type: 'Feature',
       id: i + 1,
-      properties: { tenDoiTuong: f.tenDoiTuong ?? '', phanLoai: f.phanLoai ?? '', ghiChu: f.ghiChu ?? '', ...templateAttributes(c, f), ...f.attrs },
+      properties: {
+        tenDoiTuong: f.tenDoiTuong?.trim() ? f.tenDoiTuong : defaultTenDoiTuong(c, f, o.planUnit),
+        phanLoai: f.phanLoai ?? '',
+        ghiChu: f.ghiChu ?? '',
+        ...templateAttributes(c, f),
+        ...f.attrs,
+      },
       geometry: f.geometry,
     })),
   });
@@ -74,14 +109,14 @@ export interface Stage1Plan extends NormalizePlan {
   inputs: Stage1Input[];
 }
 
-export function planStage1(classes: ClassData[], wkt: string): Stage1Plan {
+export function planStage1(classes: ClassData[], wkt: string, o: Stage1Options = {}): Stage1Plan {
   const steps: NormalizeStep[] = [];
   const inputs: Stage1Input[] = [];
   const started = new Set<string>();
   const sorted = [...classes].sort((a, b) => a.db.localeCompare(b.db) || a.dataset.localeCompare(b.dataset) || a.cls.localeCompare(b.cls));
   sorted.forEach((c, i) => {
     const key = `c${i}`;
-    inputs.push({ key, fileName: `${key}.geojson`, json: classGeoJson(c) });
+    inputs.push({ key, fileName: `${key}.geojson`, json: classGeoJson(c, o) });
     const args = [
       '-f',
       'OpenFileGDB',

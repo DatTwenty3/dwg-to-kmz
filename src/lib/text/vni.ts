@@ -77,6 +77,26 @@ function canApply(cluster: string, mod: Modifier): boolean {
   return true;
 }
 
+/**
+ * A tone typed after a consonant ("THAÏNHÏ" — the drafter pressed the nặng key twice; the font draws it as a stray
+ * dot under the H): it belongs to the syllable. Dropped when the syllable already has a tone, otherwise put on its
+ * last vowel. True = handled. Only tone-only modifiers after a letter: anything else stays as it is.
+ */
+function strayTone(clusters: string[], mod: Modifier): boolean {
+  const last = clusters[clusters.length - 1];
+  if (!last || !/\p{L}/u.test(last[0])) return false;
+  let vowel = -1;
+  for (let i = clusters.length - 1; i >= 0 && /\p{L}/u.test(clusters[i][0]); i--) {
+    // NFD: the standalone letters (Ị, Ĩ…) are precomposed.
+    const d = clusters[i].normalize('NFD');
+    if ([...d.slice(1)].some((m) => TONE_MARKS.has(m))) return true;
+    if (vowel < 0 && TONE_VOWELS.has(d[0].toLowerCase())) vowel = i;
+  }
+  if (vowel < 0 || !canApply(clusters[vowel], mod)) return false;
+  clusters[vowel] += mod.tone ?? '';
+  return true;
+}
+
 /** Convert a VNI string (code units = bytes, read as Latin-1) to Unicode NFC. */
 export function vniToUnicode(s: string): string {
   const clusters: string[] = [];
@@ -91,6 +111,7 @@ export function vniToUnicode(s: string): string {
       clusters[clusters.length - 1] += (mod.shape ?? '') + (mod.tone ?? '');
       continue;
     }
+    if (mod && !mod.shape && strayTone(clusters, mod)) continue;
     clusters.push(ch);
   }
   return clusters.join('').normalize('NFC');

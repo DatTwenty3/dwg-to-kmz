@@ -13,7 +13,7 @@ import { domainCode } from '@/lib/gdb/tt16Schema';
 import { entryFor, targetOption, type MappingEntry, type ReassignEntry } from './template';
 import { mergeOverlappingAreas } from './overlap';
 import { fixTopology, topologyNotes } from './topology';
-import { symbolsOfSection, type Tt16Symbol } from './tt16Symbols';
+import { appendixName, symbolsOfSection, type Tt16Symbol } from './tt16Symbols';
 
 export type GeoJsonGeometry =
   | { type: 'Point'; coordinates: number[] }
@@ -36,6 +36,8 @@ export interface GisFeature {
   refs?: SourceRef[][];
   /** Further TT16 fields the drawing gives (tenDuong, loaiDuong, loaiChatLieuTraiMat…), written as they are. */
   attrs?: Record<string, string | number>;
+  /** Land use label (ChucNangSuDungDatM1 lookup) when phanLoai was renamed to the Phụ lục I symbol name (appendixNames). */
+  landUse?: string;
 }
 
 export interface ClassData {
@@ -580,5 +582,45 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
   const classes: ClassData[] = [...byTarget.values()]
     .filter((c) => c.features.length)
     .map((c) => ({ target: c.target, db: c.db, dataset: c.dataset, cls: c.cls, geom: c.geom, features: c.features, styles: stylesOf(c.tally) }));
+  const renamed = appendixNames(classes);
+  if (renamed) notes.push(`Ghi phanLoai của ${renamed} vùng đất theo tên ký hiệu Phụ lục I của Mục bản vẽ`);
   return { classes, notes };
+}
+
+/**
+ * phanLoai of the land-use areas as the symbol names of Phụ lục I in the Mục the hatches follow (hosoquyhoach.gis.vn
+ * checks phanLoai against that legend: "Đất trồng trọt khác" in Mục 7, not the label "Đất trồng cây hàng năm khác").
+ * Done last, after every step that compares phanLoai; the label stays in `landUse` for the domain codes. A category
+ * whose Mục has no symbol for it (or no Mục: no colours) keeps its label. Returns the number of areas renamed.
+ */
+export function appendixNames(classes: ClassData[]): number {
+  let renamed = 0;
+  for (const c of classes) {
+    if (c.cls !== 'ChucNangSuDungDat_A') continue;
+    const to = new Map<string, string>();
+    for (const s of c.styles) {
+      if (!s.phanLoai || !s.symbol) continue;
+      const name = appendixName(s.symbol.section, s.phanLoai, s.symbol.name);
+      if (name && name !== s.phanLoai) to.set(s.phanLoai, name);
+    }
+    if (!to.size) continue;
+    for (const f of c.features) {
+      const name = f.phanLoai ? to.get(f.phanLoai) : undefined;
+      if (!name) continue;
+      f.landUse = f.phanLoai!;
+      f.phanLoai = name;
+      renamed++;
+    }
+    // Two labels of one symbol ("Di tích, tôn giáo") become one category.
+    const merged = new Map<string, CategoryStyle>();
+    for (const s of c.styles) {
+      const p = (s.phanLoai && to.get(s.phanLoai)) ?? s.phanLoai;
+      const old = merged.get(p ?? '');
+      if (!old) merged.set(p ?? '', { ...s, phanLoai: p });
+      else if (s.count > old.count) merged.set(p ?? '', { ...s, phanLoai: p, count: s.count + old.count });
+      else old.count += s.count;
+    }
+    c.styles = [...merged.values()];
+  }
+  return renamed;
 }

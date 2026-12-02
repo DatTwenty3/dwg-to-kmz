@@ -33,7 +33,9 @@ describe('buildFeatures with reassignments', () => {
     const built = buildFeatures([input('a', d)], mapping, { ...opts, reassign: re });
     expect(get(built, road)).toHaveLength(2);
     expect(get(built, bridge)).toHaveLength(1);
-    expect(get(built, bridge)[0].phanLoai).toBe('Cầu');
+    // phanLoai as the Mục 8 symbol (infraNames.ts); the label of the reassignment goes to ghiChu.
+    expect(get(built, bridge)[0].phanLoai).toBe('Cầu bê tông');
+    expect(get(built, bridge)[0].ghiChu).toBe('Cầu');
     expect(get(built, bridge)[0].refs).toEqual([[['a', 1]]]);
     // without reassignment nothing changes
     expect(get(buildFeatures([input('a', d)], mapping, opts), road)).toHaveLength(3);

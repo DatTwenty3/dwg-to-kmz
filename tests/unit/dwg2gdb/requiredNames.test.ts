@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appendixNames, type ClassData } from '@/lib/dwg2gdb/features';
 import { classGeoJson, defaultTenDoiTuong, templateAttributes } from '@/lib/dwg2gdb/plan';
 import { appendixName, landUseOfAppendixName } from '@/lib/dwg2gdb/tt16Symbols';
+import { infraNames, muc8Name, MUC8_NAMES } from '@/lib/dwg2gdb/infraNames';
 
 // hosoquyhoach.gis.vn (Bình Phú, 12/2026): tenDoiTuong is a required field (an empty one is an error), and phanLoai
 // of a land-use area must be a symbol name of Phụ lục I.
@@ -68,5 +69,54 @@ describe('phanLoai of land use = the symbol name of Phụ lục I', () => {
     expect(before.chucNangSuDungDatMuc1).toBeTruthy();
     // Even when the label is only known from the name (a stage-1 GeoJSON read back).
     expect(templateAttributes(c, { ...c.features[0], landUse: undefined })).toEqual(before);
+  });
+});
+
+describe('phanLoai of infrastructure = the names of Phụ lục I, Mục 8', () => {
+  it('names a network by Mục 8 and keeps what the old label said in the template fields', () => {
+    expect(muc8Name('MangLuoiPhanPhoiDien_L', 'Đường dây 22 kV')).toMatchObject({ phanLoai: 'Tuyến điện nổi', set: { dienThe: { value: 22 }, capDienThe: { value: 'Trung thế' } } });
+    expect(muc8Name('MangLuoiPhanPhoiDien_L', 'Cáp ngầm 22kV')?.phanLoai).toBe('Tuyến điện ngầm');
+    expect(muc8Name('CongTrinhCapDien_P', 'Trạm biến áp')?.phanLoai).toBe('Trạm hạ thế');
+    expect(muc8Name('CongTrinhCapDien_P', 'Trạm 110 kV')?.phanLoai).toBe('Trạm 110KV');
+    expect(muc8Name('MangLuoiThoatNuocMua_L', 'Tuyến thoát nước mưa')?.phanLoai).toBe('Cống ngầm thoát nước mưa');
+    expect(muc8Name('MangLuoiThoatNuocMua_L', 'Mương nắp đan')?.phanLoai).toBe('Mương có nắp đan');
+    expect(muc8Name('MangLuoiCapThongTin_L', 'Tuyến cáp thông tin')?.phanLoai).toBe('Tuyến thông tin nổi');
+    expect(muc8Name('CongTrinhCBKT_P', 'Hố ga thoát nước mưa')?.phanLoai).toBe('Giếng thu');
+  });
+
+  it('replaces raw layer names of roads and bridges', () => {
+    expect(muc8Name('MangLuoiGiaoThongDuongBo_L', 'HATCH GIAOTHONG chinh')?.phanLoai).toBe('Tim đường');
+    expect(muc8Name('MangLuoiGiaoThongDuongBo_L', '0 HUONG LO')?.phanLoai).toBe('Đường huyện');
+    expect(muc8Name('MangLuoiGiaoThongDuongBo_L', 'Đường nhựa', { tenDuong: 'Đường tỉnh 914B' })).toMatchObject({ phanLoai: 'Đường tỉnh', set: { loaiChatLieuTraiMat: { value: 'Nhựa' } } });
+    expect(muc8Name('MangLuoiGiaoThongDuongBo_L', 'Lòng đường')?.phanLoai).toBe('Lòng đường');
+    expect(muc8Name('CongTrinhGiaoThong_L', 'GT cau cong HT')?.phanLoai).toBe('Cầu bê tông');
+    expect(muc8Name('CongTrinhGiaoThong_L', 'Cầu sắt')).toBeNull();
+    expect(muc8Name('CongtrinhCapNuocPCCC_P', 'Trụ cứu hỏa')).toBeNull();
+  });
+
+  it('renames features and categories, filling the domain codes and moving the old label to ghiChu', () => {
+    const c: ClassData = {
+      target: 'QuyHoach/QuyHoachCapDien/MangLuoiPhanPhoiDien_L' as ClassData['target'],
+      db: 'QuyHoach',
+      dataset: 'QuyHoachCapDien',
+      cls: 'MangLuoiPhanPhoiDien_L',
+      geom: 'L',
+      features: [
+        { geometry: { type: 'MultiLineString', coordinates: [[[0, 0], [5, 0]]] }, tenDoiTuong: null, phanLoai: 'Đường dây 22 kV', ghiChu: null },
+        { geometry: { type: 'MultiLineString', coordinates: [[[0, 1], [5, 1]]] }, tenDoiTuong: null, phanLoai: 'Đường dây 110 kV', ghiChu: null },
+      ],
+      styles: [
+        { phanLoai: 'Đường dây 22 kV', color: '#ff0000', hatch: null, count: 1 },
+        { phanLoai: 'Đường dây 110 kV', color: '#ff0000', hatch: null, count: 1 },
+      ],
+    };
+    expect(infraNames([c])).toBe(2);
+    expect(c.features.map((f) => [f.phanLoai, f.ghiChu, f.attrs?.dienThe, f.attrs?.capDienThe])).toEqual([
+      ['Tuyến điện nổi', 'Đường dây 22 kV', 22, '2'],
+      ['Tuyến điện nổi', 'Đường dây 110 kV', 110, '1'],
+    ]);
+    expect(c.styles).toHaveLength(1);
+    expect(c.styles[0]).toMatchObject({ phanLoai: 'Tuyến điện nổi', count: 2 });
+    for (const n of new Set(c.features.map((f) => f.phanLoai))) expect(MUC8_NAMES).toContain(n);
   });
 });

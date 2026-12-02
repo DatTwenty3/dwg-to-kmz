@@ -14,6 +14,7 @@ import { entryFor, targetOption, type MappingEntry, type ReassignEntry } from '.
 import { mergeOverlappingAreas } from './overlap';
 import { fixTopology, topologyNotes } from './topology';
 import { appendixName, symbolsOfSection, type Tt16Symbol } from './tt16Symbols';
+import { infraNames, renameStyles } from './infraNames';
 
 export type GeoJsonGeometry =
   | { type: 'Point'; coordinates: number[] }
@@ -584,6 +585,8 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
     .map((c) => ({ target: c.target, db: c.db, dataset: c.dataset, cls: c.cls, geom: c.geom, features: c.features, styles: stylesOf(c.tally) }));
   const renamed = appendixNames(classes);
   if (renamed) notes.push(`Ghi phanLoai của ${renamed} vùng đất theo tên ký hiệu Phụ lục I của Mục bản vẽ`);
+  const infra = infraNames(classes);
+  if (infra) notes.push(`Ghi phanLoai của ${infra} đối tượng hạ tầng theo tên ký hiệu Mục 8 Phụ lục I (nhãn cũ chuyển sang ghiChu)`);
   return { classes, notes };
 }
 
@@ -612,15 +615,7 @@ export function appendixNames(classes: ClassData[]): number {
       renamed++;
     }
     // Two labels of one symbol ("Di tích, tôn giáo") become one category.
-    const merged = new Map<string, CategoryStyle>();
-    for (const s of c.styles) {
-      const p = (s.phanLoai && to.get(s.phanLoai)) ?? s.phanLoai;
-      const old = merged.get(p ?? '');
-      if (!old) merged.set(p ?? '', { ...s, phanLoai: p });
-      else if (s.count > old.count) merged.set(p ?? '', { ...s, phanLoai: p, count: s.count + old.count });
-      else old.count += s.count;
-    }
-    c.styles = [...merged.values()];
+    c.styles = renameStyles(c.styles, to);
   }
   return renamed;
 }

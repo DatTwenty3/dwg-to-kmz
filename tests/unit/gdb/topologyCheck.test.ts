@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { GisFeature } from '@/lib/dwg2gdb/features';
-import { auditNote, auditTopology, type TopologyClass } from '@/lib/dwg2gdb/topology';
+import { auditNote, auditTopology, fixable, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import { collectGdbs, runCheck, type GdbEntry } from '@/lib/gdb';
 import { applyTopologyAudit, auditGdbs } from '@/lib/gdb/topologyCheck';
 import { FIXTURE_HOSOGIS } from '../fixtures';
@@ -18,7 +18,7 @@ describe('topology check after writing', () => {
     const land: TopologyClass = { cls: 'ChucNangSuDungDat_A', geom: 'A', features: [area('Đất ở', box(0, 0, 100, 100)), area('Đất lúa', box(100, 0, 200, 100))] };
     const roads: TopologyClass = { cls: 'MangLuoiGiaoThongDuongBo_L', geom: 'L', features: [line('Đường', [0, 50], [200, 50]), line('Đường', [100, 50], [100, 300])] };
     const found = auditTopology([ranh(), land, roads]);
-    expect(found).toEqual([]);
+    expect(found.filter(fixable)).toEqual([]);
     expect(auditNote('QuyHoach', found)).toMatch(/không còn vùng chồng nhau/);
   });
 

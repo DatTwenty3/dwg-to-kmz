@@ -2,6 +2,7 @@
 // and written to disk. Skipped unless HS_IN is set.
 //
 //   HS_IN="<thư mục bản vẽ>" HS_OUT="<thư mục kết quả>" npx vitest run tests/unit/dwg2gdb/xuatHoSoGIS.test.ts
+//   HS_KEEP=1 giữ thư mục làm việc (GeoJSON trước khi ghi, gdb stage 1) trong node_modules/.cache/hosogis-*.
 //
 // Writes <HS_OUT>/HoSoGIS/{HienTrang,QuyHoach,NenDiaHinh,MocGioi}.gdb + <tên>.qgz + <tên>.gpkg and <HS_OUT>/HOSOGIS_BAOCAO.json
 // (per-class counts, the Thông tư 16 check, boundary, province / KTT). Everything (name, province, KTT, codes) is read from
@@ -230,7 +231,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
         1,
       ),
     );
-    rmSync(WORK, { recursive: true, force: true });
+    if (!process.env.HS_KEEP) rmSync(WORK, { recursive: true, force: true });
     expect(report.gdbs.length).toBe(4);
   }, 1_800_000);
 });

@@ -148,7 +148,10 @@ function templateSelect(spec: Tt16SchemaClass, cls: GdbClass, db: string, o: Nor
   const cols: string[] = [];
   for (const f of spec.fields) {
     const src = byLower.get(f.name.toLowerCase());
-    const value = fixed[f.name] ?? (src && src.type !== 'geometry' && src.type !== 'objectid' ? ident(src.name) : defaultValue(db, f.name, spec.geom));
+    // dienTich of an area is always its shape's area (hosoquyhoach.gis.vn reports a written area that differs as an
+    // error; a source value is often the drawing's before the topology fix, or wrong).
+    const measured = f.name === 'dienTich' && spec.geom === 'A' ? 'OGR_GEOM_AREA' : null;
+    const value = fixed[f.name] ?? measured ?? (src && src.type !== 'geometry' && src.type !== 'objectid' ? ident(src.name) : defaultValue(db, f.name, spec.geom));
     if (value === null) continue;
     cols.push(f.type === 'string' ? `CAST(${value} AS character(${f.length ?? 255})) AS ${f.name}` : `${value} AS ${f.name}`);
   }

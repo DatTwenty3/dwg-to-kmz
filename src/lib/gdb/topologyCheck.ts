@@ -5,6 +5,7 @@
 //     (same attributes, same OBJECTID) instead of the uploaded table.
 // Pure (no DOM): runs in the workers and in Node.
 import type { GisFeature } from '@/lib/dwg2gdb/features';
+import { multiArea } from '@/lib/dwg2gdb/overlap';
 import { auditNote, auditTopology, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './catalog';
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
@@ -15,7 +16,11 @@ import { decodeShape, groupRings } from './shape';
 const text = (v: unknown) => (v == null || v === '' ? null : String(v));
 
 /** A feature read from a table, with its row (attributes, OBJECTID) along for writing it back. */
-type RowFeature = GisFeature & { row?: Record<string, GdbValue> };
+type RowFeature = GisFeature & { row?: Record<string, GdbValue>; declaredArea?: number | null };
+
+/** dienTich written ≠ the area of the shape (beyond 1 m² and 0,5 %): hosoquyhoach.gis.vn "Sai lệch diện tích". */
+const areaDiffers = (declared: number, actual: number) => Math.abs(declared - actual) > Math.max(1, 0.005 * actual);
+const lineLen = (ls: number[][][]) => ls.reduce((t, l) => t + l.reduce((u, p, k) => (k ? u + Math.hypot(p[0] - l[k - 1][0], p[1] - l[k - 1][1]) : 0), 0), 0);
 
 function classFeatures(cls: GdbClass, keepRow: boolean): TopologyClass | null {
   const gField = cls.fields.find((f) => f.type === 'geometry');
@@ -38,7 +43,17 @@ function classFeatures(cls: GdbClass, keepRow: boolean): TopologyClass | null {
         : s.type === 'line'
           ? { type: 'MultiLineString', coordinates: s.parts.filter((p) => p.length > 1) }
           : { type: 'MultiPolygon', coordinates: groupRings(s.parts) };
-    if (geometry) features.push({ geometry, tenDoiTuong: text(row.tenDoiTuong), phanLoai: text(row.phanLoai), ghiChu: null, ...(keepRow ? { row } : {}) });
+    if (!geometry) continue;
+    const areaField = cls.geom === 'A' ? cls.fields.find((f) => f.name.toLowerCase() === 'dientich') : undefined;
+    const declared = areaField ? row[areaField.name] : undefined;
+    features.push({
+      geometry,
+      tenDoiTuong: text(row.tenDoiTuong),
+      phanLoai: text(row.phanLoai),
+      ghiChu: null,
+      ...(keepRow ? { row } : {}),
+      ...(areaField ? { declaredArea: typeof declared === 'number' ? declared : null } : {}),
+    });
   }
   return { cls: cls.name, geom: cls.geom, features };
 }
@@ -67,6 +82,16 @@ export async function auditGdbs(gdbs: GdbSource[]): Promise<{ db: string; found:
     .map((r) => {
       const t0 = Date.now();
       const found = auditTopology(r.classes, ranh);
+      for (const c of r.classes) {
+        if (c.geom !== 'A') continue;
+        const n = (c.features as RowFeature[]).filter(
+          (f) => typeof f.declaredArea === 'number' && f.geometry.type === 'MultiPolygon' && areaDiffers(f.declaredArea, multiArea(f.geometry.coordinates)),
+        ).length;
+        if (!n) continue;
+        let a = found.find((x) => x.cls === c.cls);
+        if (!a) found.push((a = { cls: c.cls, overlaps: 0, overlapM2: 0, gaps: 0, outside: 0, duplicateLines: 0, shortEnds: 0, crossings: 0, slivers: 0, multipart: 0, jags: 0, failed: false }));
+        a.areaMismatch = n;
+      }
       return { db: r.db, found, note: auditNote(r.db, found), ms: Date.now() - t0 };
     });
 }
@@ -77,14 +102,27 @@ const nf = (n: number) => n.toLocaleString('vi-VN');
 
 /** The findings of one class as issues of the report (warnings: the shapes are drawn, but not clean). */
 export function topologyIssues(a: TopologyAudit): Issue[] {
-  const hint = 'Topology như ArcGIS/QGIS kiểm tra: vùng cùng lớp không chồng nhau, không có khe hở nhỏ (< 50 m² hoặc hẹp < 2 m), đối tượng nằm trong ranh quy hoạch, đường cùng loại không trùng nhau, đầu đường không hụt/thừa ≤ 1 m. Nút "Chuẩn hóa TT16" tự sửa.';
+  const hint =
+    'Topology như ArcGIS/QGIS và hosoquyhoach.gis.vn kiểm tra: vùng cùng lớp không chồng nhau, không khe hở nhỏ (< 50 m² hoặc hẹp < 2 m), không vùng mảnh (rộng < 1 m) / mảnh vụn < 0,5 m², mỗi đối tượng một đa giác, đối tượng nằm trong ranh quy hoạch, đường cùng loại không trùng, đầu đường không hụt/thừa ≤ 1 m (lưới hạ tầng ≤ 2 m), tim đường cắt nhau phải tách nút, không đỉnh trùng < 1 cm / răng cưa 1–5 cm, dienTich khớp diện tích hình học. Nút "Chuẩn hóa TT16" tự sửa.';
   const w = (t: string): Issue => ({ level: 'warn', text: t, hint });
   return [
+    a.areaMismatch ? { level: 'error' as const, text: `Topology: ${nf(a.areaMismatch)} vùng có dienTich khác diện tích hình học`, hint } : null,
     a.overlaps ? w(`Topology: ${nf(a.overlaps)} cặp vùng chồng nhau (${nf(Math.round(a.overlapM2))} m²)`) : null,
     a.gaps ? w(`Topology: ${nf(a.gaps)} khe hở nhỏ giữa các vùng`) : null,
+    a.slivers ? w(`Topology: ${nf(a.slivers)} vùng mảnh / mảnh vụn < 0,5 m²`) : null,
+    a.multipart ? w(`Topology: ${nf(a.multipart)} đa giác nhiều mảnh`) : null,
     a.outside ? w(`Topology: ${nf(a.outside)} đối tượng ra ngoài ranh quy hoạch`) : null,
     a.duplicateLines ? w(`Topology: ${nf(a.duplicateLines)} đường trùng nhau`) : null,
-    a.shortEnds ? w(`Topology: ${nf(a.shortEnds)} đầu đường hụt/thừa ≤ 1 m`) : null,
+    a.shortEnds ? w(`Topology: ${nf(a.shortEnds)} đầu đường hụt/thừa`) : null,
+    a.crossings ? w(`Topology: ${nf(a.crossings)} chỗ tim đường cắt nhau chưa tách nút`) : null,
+    a.jags ? w(`Topology: ${nf(a.jags)} đỉnh trùng / răng cưa`) : null,
+    a.uncoveredM2
+      ? {
+          level: 'info' as const,
+          text: `Đất chưa phủ kín ranh quy hoạch: ${nf(Math.round(a.uncoveredM2 / 100) / 100)} ha chưa có vùng sử dụng đất`,
+          hint: 'Phần trong ranh không có vùng ChucNangSuDungDat_A nào (thường là đất giao thông, mặt nước chưa tô trên bản vẽ). Không tự sửa được — bổ sung vùng đất cho phần còn thiếu để cân bằng đất khớp diện tích ranh.',
+        }
+      : null,
     a.failed ? { level: 'info' as const, text: 'Topology: không tính được phép hợp vùng của lớp (chưa kiểm khe hở)', hint } : null,
   ].filter((i): i is Issue => !!i);
 }
@@ -103,15 +141,21 @@ export function applyTopologyAudit(report: SubmissionReport, results: { db: stri
     const byName = (c: ClassReport) => r.found.find((a) => a.cls === (c.actualName ?? c.name));
     const apply = (c: ClassReport) => {
       const a = byName(c);
-      if (!a) return false;
+      if (!a) return null;
       const issues = topologyIssues(a).filter((i) => !c.issues.some((x) => x.text === i.text));
-      if (!issues.length) return false;
+      if (!issues.length) return null;
       c.issues.push(...issues);
-      if (issues.some((i) => i.level === 'warn')) c.status = worse(c.status, 'warn');
+      const level = issues.some((i) => i.level === 'error') ? 'error' : issues.some((i) => i.level === 'warn') ? 'warn' : null;
+      if (level) c.status = worse(c.status, level);
       g.counts.warnings += issues.filter((i) => i.level === 'warn').length;
-      return true;
+      g.counts.errors += issues.filter((i) => i.level === 'error').length;
+      return level;
     };
-    for (const d of g.datasets) if (d.classes.map(apply).some(Boolean)) d.status = worse(d.status, 'warn');
+    for (const d of g.datasets) {
+      const levels = d.classes.map(apply);
+      if (levels.includes('error')) d.status = worse(d.status, 'error');
+      else if (levels.includes('warn')) d.status = worse(d.status, 'warn');
+    }
     g.rootClasses.forEach(apply);
   }
   return report;
@@ -182,6 +226,10 @@ export function fixSourceTopology(sources: { key: string; name: string; database
       if (!changed) continue;
       const oid = c.meta.fields.find((f) => f.type === 'objectid')?.name;
       const keep = c.meta.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !/^shape_(length|area)$/i.test(f.name));
+      // A feature split by the fix (separate polygons, a road cut at a crossing) keeps its OBJECTID on its first piece;
+      // the other pieces get new ones after the class's last.
+      const used = new Set<GdbValue>();
+      let next = was.reduce((m, f) => Math.max(m, oid && typeof f.row?.[oid] === 'number' ? (f.row[oid] as number) : 0), 0);
       const features = now
         .filter((f) => f.row)
         .map((f) => {
@@ -189,8 +237,17 @@ export function fixSourceTopology(sources: { key: string; name: string; database
           for (const fd of keep) {
             const v = f.row![fd.name] ?? null;
             props[fd.name] = v !== null && (fd.type === 'datetime' || fd.type === 'date') && typeof v === 'number' ? isoDate(v) : v;
+            // The measures follow the shape as fixed.
+            const n = fd.name.toLowerCase();
+            if (n === 'dientich' && f.geometry.type === 'MultiPolygon') props[fd.name] = Math.round(multiArea(f.geometry.coordinates) * 1000) / 1000;
+            if (n === 'chieudai' && f.geometry.type === 'MultiLineString') props[fd.name] = Math.round(lineLen(f.geometry.coordinates) * 100) / 100;
           }
-          return { type: 'Feature', id: oid ? f.row![oid] : undefined, properties: props, geometry: f.geometry };
+          let id = oid ? f.row![oid] : undefined;
+          if (oid) {
+            if (used.has(id ?? null)) id = ++next;
+            used.add(id ?? null);
+          }
+          return { type: 'Feature', id, properties: props, geometry: f.geometry };
         });
       if (!overrides.has(r.src.key)) overrides.set(r.src.key, new Map());
       // A class left without features: written empty (a GeoJSON without features has no fields for GDAL to read).

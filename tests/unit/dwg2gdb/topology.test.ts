@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { Vec2 } from '@/lib/cad/types';
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
-import { auditTopology, fixTopology, type TopologyClass } from '@/lib/dwg2gdb/topology';
+import { auditTopology, fixable, fixTopology, type TopologyClass } from '@/lib/dwg2gdb/topology';
 
 const box = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
 const area = (phanLoai: string, ...rings: number[][][]): GisFeature => ({ tenDoiTuong: null, phanLoai, ghiChu: null, geometry: { type: 'MultiPolygon', coordinates: [rings] } });
 const line = (phanLoai: string, ...pts: number[][]): GisFeature => ({ tenDoiTuong: null, phanLoai, ghiChu: null, geometry: { type: 'MultiLineString', coordinates: [pts] } });
 const point = (x: number, y: number): GisFeature => ({ tenDoiTuong: null, phanLoai: 'x', ghiChu: null, geometry: { type: 'Point', coordinates: [x, y] } });
 const A = (features: GisFeature[]): TopologyClass => ({ cls: 'ChucNangSuDungDat_A', geom: 'A', features });
-const L = (features: GisFeature[]): TopologyClass => ({ cls: 'MangLuoiGiaoThongDuongBo_L', geom: 'L', features });
+const L = (features: GisFeature[]): TopologyClass => ({ cls: 'NenDiaHinh_L', geom: 'L', features });
+/** A network (roads): ends ≤ 2 m, crossings split. */
+const N = (features: GisFeature[]): TopologyClass => ({ cls: 'MangLuoiGiaoThongDuongBo_L', geom: 'L', features });
 const polys = (f: GisFeature) => (f.geometry as { coordinates: number[][][][] }).coordinates;
 const lines = (f: GisFeature) => (f.geometry as { coordinates: number[][][] }).coordinates;
 const len = (f: GisFeature) => lines(f).reduce((t, l) => t + l.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0), 0);
@@ -20,8 +22,9 @@ describe('topology of the written features', () => {
     const c = A([area('Đất ở', [[0, 0], [20, 20], [20, 0], [0, 20], [0, 0]])]);
     const s = fixTopology([c], null);
     expect(s.invalid).toBe(1);
-    expect(polys(c.features[0])).toHaveLength(2);
-    expect(multiArea(polys(c.features[0]))).toBeCloseTo(200, 3);
+    // two separate polygons: one feature each
+    expect(c.features).toHaveLength(2);
+    expect(multiArea(polys(c.features[0])) + multiArea(polys(c.features[1]))).toBeCloseTo(200, 3);
   });
 
   it('a smaller parcel of another land use drawn over a bigger one is cut out of it', () => {
@@ -110,7 +113,7 @@ describe('topology of the written features', () => {
   it('two ends stopping 0,5 m from each other meet (they do not trade places)', () => {
     const c = L([line('Đường dây', [0, 0], [50, 0]), line('Đường dây', [50.5, 0], [100, 0])]);
     const s = fixTopology([c], BIG);
-    expect(s.snapped).toBe(1);
+    expect(s.snapped + s.joined).toBe(1);
     expect(lines(c.features[0])[0].at(-1)).toEqual(lines(c.features[1])[0][0]);
   });
 
@@ -125,6 +128,101 @@ describe('topology of the written features', () => {
     const c = L([line('Đường dây', [0, 0], [2, 0]), line('Đường dây', [2.8, -1], [2.8, 1])]);
     fixTopology([c], BIG);
     expect(lines(c.features[0])[0].at(-1)).toEqual([2, 0]);
+  });
+
+  it('a network end 1,5 m short of its network is connected (2 m for networks, 1 m elsewhere)', () => {
+    const make = () => [line('Ống', [0, 0], [100, 0]), line('Ống', [50, 50], [50, 1.5])];
+    const net = N(make());
+    fixTopology([net], BIG);
+    expect(lines(net.features[1])[0].at(-1)![1]).toBeCloseTo(0, 9);
+    const other = L(make());
+    fixTopology([other], BIG);
+    expect(lines(other.features[1])[0].at(-1)![1]).toBe(1.5);
+  });
+
+  it('two pieces of one pipe overlapping side by side a few cm apart are joined end to end', () => {
+    // Bình Phú cấp nước 126/127: the first runs 7,5 m past where the second starts, 8 cm beside it.
+    const c = N([line('Ống', [0, 0], [107.5, 0]), line('Ống', [100, 0.08], [200, 0.08]), line('Ống', [0, 500], [10, 500])]);
+    const s = fixTopology([c], BIG);
+    expect(s.joined).toBe(1);
+    const a = lines(c.features[0])[0];
+    const b = lines(c.features[1])[0];
+    expect(a.at(-1)).toEqual(b[0]);
+    expect(a.at(-1)![0]).toBeCloseTo(100, 6);
+    expect(auditTopology([c], [[box(-1000, -1000, 1000, 1000)]]).filter(fixable)).toEqual([]);
+  });
+
+  it('road centre lines crossing are split at the crossing', () => {
+    const c = N([line('Đường', [0, 0], [100, 0]), line('Đường', [50, -50], [50, 50])]);
+    expect(auditTopology([c], [[box(-1000, -1000, 1000, 1000)]])[0].crossings).toBe(1);
+    const s = fixTopology([c], BIG);
+    expect(s.crossingsSplit).toBe(2);
+    expect(c.features).toHaveLength(4);
+    for (const f of c.features) expect(lines(f)[0].some((p) => p[0] === 50 && p[1] === 0)).toBe(true);
+    expect(auditTopology([c], [[box(-1000, -1000, 1000, 1000)]]).filter(fixable)).toEqual([]);
+  });
+
+  it('a sliver goes to the neighbour sharing its longest edge; a lone crumb under 0,5 m² is dropped', () => {
+    const c = A([
+      area('Đất ở', box(0, 0, 100, 100)),
+      area('Đất lúa', box(100, 0, 200, 100)),
+      area('Đất ở', box(200, 0, 200.2, 60)), // 20 cm × 60 m strip against the second
+      area('Đất ở', box(400, 400, 400.5, 400.5)), // 0,25 m² alone
+    ]);
+    const s = fixTopology([c], null);
+    expect(s.slivers).toBe(2);
+    expect(c.features).toHaveLength(2);
+    expect(multiArea(polys(c.features[1]))).toBeCloseTo(10012, 3);
+  });
+
+  it('a feature of separate polygons becomes one feature per polygon, the biggest first', () => {
+    const f = area('Đất ở', box(0, 0, 10, 10));
+    (f.geometry as { coordinates: number[][][][] }).coordinates.push([box(50, 50, 70, 70)]);
+    const c = A([f]);
+    expect(auditTopology([c])[0].multipart).toBe(1);
+    const s = fixTopology([c], null);
+    expect(s.partsSplit).toBe(1);
+    expect(c.features.map((x) => multiArea(polys(x)))).toEqual([400, 100]);
+  });
+
+  it('a ring touching itself at a vertex is split before writing, as GEOS would (Đôn Châu: a 0,3 m² loop)', () => {
+    // One ring: a 20 × 20 square and a 6 × 6 square hanging off its corner (20, 20), drawn as one ring through it.
+    const f = area('Đất ở', [[0, 0], [20, 0], [20, 20], [26, 20], [26, 26], [20, 26], [20, 20], [0, 20], [0, 0]]);
+    const c = A([f]);
+    fixTopology([c], null);
+    expect(c.features.map((x) => multiArea(polys(x)))).toEqual([400, 36]);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
+  });
+
+  it('a road split at its crossings keeps every piece, however short', () => {
+    // Three roads crossing near one another: a piece of 0,6 m between two crossings is no duplicate (snapping on lines
+    // 2,5 m apart would join them).
+    const c: TopologyClass = { cls: 'MangLuoiGiaoThongDuongBo_L', geom: 'L', features: [
+      { tenDoiTuong: null, phanLoai: 'Tim đường', ghiChu: null, geometry: { type: 'MultiLineString', coordinates: [[[0, 0], [100, 0]]] } },
+      { tenDoiTuong: null, phanLoai: 'Tim đường', ghiChu: null, geometry: { type: 'MultiLineString', coordinates: [[[50, -50], [50, 50]]] } },
+      { tenDoiTuong: null, phanLoai: 'Tim đường', ghiChu: null, geometry: { type: 'MultiLineString', coordinates: [[[50.6, -50], [50.6, 50]]] } },
+    ] };
+    const total = (fs: GisFeature[]) => fs.reduce((t, f) => t + (f.geometry as { coordinates: number[][][] }).coordinates.reduce((u, l) => u + l.reduce((v, p, i) => (i ? v + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : v), 0), 0), 0);
+    fixTopology([c], null);
+    expect(c.features).toHaveLength(7);
+    expect(total(c.features)).toBeCloseTo(300, 2);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
+  });
+
+  it('vertices under 1 cm apart and 3 cm jags go, on both sides of a shared edge; a junction stays', () => {
+    // Two parcels sharing the edge x = 100 that has a vertex 5 mm off at y = 50 next to one 3 cm further (a jag), and a
+    // vertex doubled 4 mm apart on the outer edge of the first.
+    const left = area('Đất ở', [[0, 0], [100, 0], [100, 50], [100.003, 50.03], [100, 100], [0, 100], [0, 50.004], [0, 50], [0, 0]]);
+    const right = area('Đất lúa', [[100, 0], [200, 0], [200, 100], [100, 100], [100.003, 50.03], [100, 50], [100, 0]]);
+    const c = A([left, right]);
+    expect(auditTopology([c])[0].jags).toBeGreaterThan(0);
+    const s = fixTopology([c], null);
+    expect(s.jags).toBeGreaterThanOrEqual(2);
+    const n = (f: GisFeature) => polys(f)[0][0].length;
+    expect(n(c.features[0])).toBeLessThan(9);
+    // both lost the same vertex: no gap, no overlap
+    expect(multiArea(polys(c.features[0])) + multiArea(polys(c.features[1]))).toBeCloseTo(20000, 2);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
   });
 
   it('polygons come out on the storage grid of the geodatabase', () => {
@@ -227,7 +325,7 @@ describe('topology of the written features', () => {
       line('Đường', [400, 400], [600, 400]),
     ]);
     fixTopology([land, roads], ranh);
-    expect(auditTopology([land, roads], [[[...ranh.map((p) => [...p]), [...ranh[0]]]]])).toEqual([]);
+    expect(auditTopology([land, roads], [[[...ranh.map((p) => [...p]), [...ranh[0]]]]]).filter(fixable)).toEqual([]);
   });
 
   it('the planning boundary drawn on a land-use layer is not a parcel', () => {

@@ -85,8 +85,9 @@ describe.skipIf(!existsSync(ROOT))('Đôn Châu — tuyến 914C (nét đứt tr
       lengths.push({ name: String(row.tenDuong), len: Math.round(len) });
     }
     console.log('GDB roads', cls.rowCount, JSON.stringify(lengths));
-    const longest = Math.max(0, ...lengths.filter((l) => /^Đường (tỉnh )?914C$/.test(l.name)).map((l) => l.len));
-    // The 10,4 km line runs on past the planning boundary at both ends: what is written is its stretch inside (topology.ts).
-    expect(longest).toBeGreaterThan(8000);
+    const total = lengths.filter((l) => /^Đường (tỉnh )?914C$/.test(l.name)).reduce((t, l) => t + l.len, 0);
+    // The 10,4 km line runs on past the planning boundary at both ends: what is written is its stretch inside, split at
+    // its crossings with the other roads (topology.ts: planarize) — every piece keeps the name.
+    expect(total).toBeGreaterThan(8000);
   }, 600_000);
 });

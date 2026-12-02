@@ -321,3 +321,29 @@ for (const [tag, dir] of [
     }, 300_000);
   });
 }
+
+// Chuẩn hóa một HoSoGIS bất kỳ từ dòng lệnh, như nút "Chuẩn hóa TT16":
+//   NORM_DIR=<thư mục HoSoGIS> NORM_OUT=<thư mục ghi> npx vitest run tests/unit/gdb/normalize.test.ts -t "NORM_DIR"
+const NORM_DIR = process.env.NORM_DIR;
+describe.skipIf(!NORM_DIR || !existsSync(NORM_DIR))('Chuẩn hóa TT16 — NORM_DIR', () => {
+  it('normalises the folder and audits what was written', async () => {
+    const { after, audit, topo, topoMs, ms, outEntries } = await normalizeFixture(NORM_DIR!, 'normdir');
+    const out = process.env.NORM_OUT;
+    if (out) {
+      for (const e of outEntries) {
+        const p = join(out, e.path);
+        mkdirSync(join(p, '..'), { recursive: true });
+        writeFileSync(p, e.bytes);
+      }
+    }
+    const report = {
+      topoMs,
+      ms,
+      topoNotes: topo.notes,
+      check: after.gdbs.map((g) => ({ name: g.database, errors: g.counts.errors, warnings: g.counts.warnings })),
+      audit: audit.map((a) => ({ db: a.db, note: a.note, found: a.found })),
+    };
+    if (out) writeFileSync(join(out, 'CHUANHOA_BAOCAO.json'), JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(report, null, 2).slice(0, 20000));
+  }, 1_800_000);
+});

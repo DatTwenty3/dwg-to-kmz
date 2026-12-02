@@ -118,12 +118,44 @@ export function findTitle(texts: string[]): string | null {
   return best;
 }
 
+/**
+ * Office shorthand in file names → words the rules read: "HT SDD" → hiện trạng sử dụng đất, "QH CAPDIEN" → quy hoạch
+ * cấp điện, "QH DHPTKG" → định hướng phát triển không gian (hồ sơ Bình Phú: no drawing has a "BẢN ĐỒ …" title).
+ * Only whole tokens; "HT" only as the first one. A base file ("nen sdd", "Nen day thua") is not a map.
+ */
+const ABBREV: Record<string, string> = {
+  sdd: 'su dung dat',
+  htkt: 'ha tang ky thuat',
+  qh: 'quy hoach',
+  dhptkg: 'dinh huong phat trien khong gian',
+  dhpt: 'dinh huong phat trien',
+  ktcq: 'kien truc canh quan',
+  capdien: 'cap dien',
+  capnuoc: 'cap nuoc',
+  giaothong: 'giao thong',
+  thoatnuoc: 'thoat nuoc',
+  chieusang: 'chieu sang',
+  cbkt: 'chuan bi ky thuat',
+  ttll: 'thong tin lien lac',
+  sodovitri: 'so do vi tri',
+};
+
+export function expandFileName(folded: string): string {
+  if (/^nen\b(?! dia hinh)/.test(folded)) return folded;
+  return folded
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((t, i) => (i === 0 && t === 'ht' ? 'hien trang' : (ABBREV[t] ?? t)))
+    .join(' ');
+}
+
 export function guessRole(fileName: string, texts: string[]): RoleGuess {
   const base = fileName.replace(/^.*[\\/]/, '').replace(/\.(dwg|dxf)$/i, '');
-  const fname = foldVietnamese(base);
+  const raw = foldVietnamese(base);
+  const fname = /^(xr|xref|xred)\b|^x ?r /.test(raw) ? raw : expandFileName(raw);
   const title = findTitle(texts);
   const year = (() => {
-    const m = /nam (20\d\d)\b/.exec(foldVietnamese(title ?? '')) ?? /nam (20\d\d)\b/.exec(fname);
+    const m = /nam (20\d\d)\b/.exec(foldVietnamese(title ?? '')) ?? /nam (20\d\d)\b/.exec(fname) ?? (title ? null : /\b(20[2-9]\d)$/.exec(fname));
     return m ? Number(m[1]) : null;
   })();
   // Xref / frame files are named so by habit; their content has no title.

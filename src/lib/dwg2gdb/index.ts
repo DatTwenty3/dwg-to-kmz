@@ -308,16 +308,23 @@ export function analyzeDrawings(parsed: ParsedDrawing[], section?: number | null
   else {
     const titles = parsed.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc));
     const roleOf = new Map(drawings.map((d) => [d.id, d.role]));
-    const counts = new Map<string, number>();
-    for (const p of parsed) {
-      if (!colorRole(roleOf.get(p.id)!)) continue;
-      const flags = inside.get(p.id)!;
-      p.doc.entities.forEach((e, i) => {
-        if (e.kind !== 'polygon' || !flags[i]) return;
-        const hex = e.color.toLowerCase();
-        counts.set(hex, (counts.get(hex) ?? 0) + 1);
-      });
-    }
+    const tallyHatches = (use: (p: ParsedDrawing) => boolean) => {
+      const counts = new Map<string, number>();
+      for (const p of parsed) {
+        if (!use(p)) continue;
+        const flags = inside.get(p.id)!;
+        p.doc.entities.forEach((e, i) => {
+          if (e.kind !== 'polygon' || !flags[i]) return;
+          const hex = e.color.toLowerCase();
+          counts.set(hex, (counts.get(hex) ?? 0) + 1);
+        });
+      }
+      return counts;
+    };
+    let counts = tallyHatches((p) => colorRole(roleOf.get(p.id)!));
+    // No land-use map recognised (the user sets the kinds by hand afterwards, and the Mục is decided only here): vote
+    // with the hatches of every drawing, or the QGIS project gets no Phụ lục I symbols at all.
+    if (!counts.size) counts = tallyHatches(() => true);
     chosen = pickSection(titles, counts);
   }
   const base = { drawings, inside, section: chosen.section };

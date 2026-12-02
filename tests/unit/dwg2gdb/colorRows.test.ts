@@ -88,6 +88,13 @@ describe('mapping rows split by colour group', () => {
     expect(off.section).toBeNull();
     expect(off.rows.filter((r) => r.kind === 'A').every((r) => r.colorKey === '')).toBe(true);
   });
+
+  it('no land-use map recognised: the Mục is still voted from the hatches of every drawing', () => {
+    const plain = doc([poly('A', sq(X0 + 100, Y0 + 100, 100), LUA), poly('A', sq(X0 + 300, Y0 + 100, 100), O)]);
+    const a = analyzeDrawings([{ id: 'd1', name: 'ban ve 1.dwg', path: 'b.dwg', doc: plain }]);
+    expect(a.drawings[0].role).toBe('other');
+    expect(a.section).not.toBeNull();
+  });
 });
 
 describe('colour against the layer name', () => {

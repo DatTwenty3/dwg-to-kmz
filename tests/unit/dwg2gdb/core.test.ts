@@ -109,6 +109,22 @@ describe('roles', () => {
     expect(xrefNameRole('XRED_GIAO THONG.dwg')).toBe('qh-gt');
   });
 
+  it('reads office shorthand in file names (hồ sơ Bình Phú: no "BẢN ĐỒ …" title anywhere)', () => {
+    expect(guessRole('HT SDD.dwg', [])).toMatchObject({ role: 'ht-sdd' });
+    expect(guessRole('HT HTKT.dwg', [])).toMatchObject({ role: 'ht-htkt' });
+    expect(guessRole('QH SDD 2050.dwg', [])).toEqual({ role: 'qh-sdd', title: null, year: 2050 });
+    expect(guessRole('QH SDD 2030.dwg', [])).toMatchObject({ role: 'qh-sdd', year: 2030 });
+    expect(guessRole('QH CAPDIEN.dwg', [])).toMatchObject({ role: 'qh-dien' });
+    expect(guessRole('QH CAPNUOC.dwg', [])).toMatchObject({ role: 'qh-nuoc' });
+    expect(guessRole('QH GIAOTHONG.dwg', [])).toMatchObject({ role: 'qh-gt' });
+    expect(guessRole('QH DHPTKG.dwg', [])).toMatchObject({ role: 'qh-ktcq' });
+    expect(guessRole('QH01-SODOVITRI.dwg', [])).toMatchObject({ role: 'vitri' });
+    // Base drawings are not maps.
+    expect(guessRole('nen sdd.dwg', [])).toMatchObject({ role: 'other' });
+    expect(guessRole('Nen day thua.dwg', [])).toMatchObject({ role: 'other' });
+    expect(guessRole('XREF - KHUNG TEN BINH PHU.dwg', [])).toMatchObject({ role: 'xref' });
+  });
+
   it('finds the province of the dossier in the title block', () => {
     expect(provinceFromTexts(['QUY HOẠCH CHUNG XÃ LONG HIỆP, TỈNH VĨNH LONG ĐẾN NĂM 2050', 'TỈNH VĨNH LONG'])?.name).toBe('Vĩnh Long');
     expect(provinceFromTexts(['không có tên tỉnh'])).toBeNull();

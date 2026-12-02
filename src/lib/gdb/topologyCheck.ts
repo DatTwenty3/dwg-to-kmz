@@ -6,18 +6,71 @@
 // Pure (no DOM): runs in the workers and in Node.
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
+import { catalogCheck, landSectionOf } from '@/lib/dwg2gdb/infraNames';
 import { defaultTenDoiTuong } from '@/lib/dwg2gdb/plan';
+import { repairVietnamese } from '@/lib/text/repair';
 import { auditNote, auditTopology, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './catalog';
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
 import type { GdbValue } from './filegdb';
 import { sameSr } from './normalize';
+import { domainCode } from './tt16Schema';
 import { decodeShape, groupRings } from './shape';
 
 const text = (v: unknown) => (v == null || v === '' ? null : String(v));
 
 /** A feature read from a table, with its row (attributes, OBJECTID) along for writing it back. */
 type RowFeature = GisFeature & { row?: Record<string, GdbValue>; declaredArea?: number | null };
+
+/**
+ * The attribute fixes of Chuẩn hóa TT16 for one row (null = nothing to fix): font encoding errors of every text field
+ * → Unicode; phanLoai → the name of its symbol in Phụ lục I (`catalogCheck`), the old label to ghiChu when empty, what
+ * it said to the template fields when empty (domain codes of the geodatabase).
+ */
+function fixAttributes(meta: GdbClass, row: Record<string, GdbValue> | undefined, db: string, landSection: number | null) {
+  if (!row) return null;
+  const out = { ...row };
+  let font = false;
+  for (const f of meta.fields) {
+    const v = out[f.name];
+    if (f.type !== 'string' || typeof v !== 'string') continue;
+    const u = repairVietnamese(v);
+    if (u !== v) {
+      out[f.name] = u;
+      font = true;
+    }
+  }
+  const field = (name: string) => meta.fields.find((fd) => fd.name.toLowerCase() === name.toLowerCase());
+  const kind = field('phanLoai');
+  let renamed = false;
+  if (kind && kind.type === 'string') {
+    const old = String(out[kind.name] ?? '').trim();
+    const to = catalogCheck(meta.name, old, landSection);
+    if (!to.ok && to.to) {
+      out[kind.name] = to.to.phanLoai;
+      renamed = true;
+      const note = field('ghiChu');
+      if (note && note.type === 'string' && !String(out[note.name] ?? '').trim()) out[note.name] = old.slice(0, note.length || 250);
+      for (const [name, v] of Object.entries(to.to.set ?? {})) {
+        const fd = field(name);
+        if (!fd || (out[fd.name] !== null && out[fd.name] !== undefined && String(out[fd.name]).trim() !== '')) continue;
+        const value = v.domain ? domainCode(db, v.domain, String(v.value)) : v.value;
+        if (value === null || value === undefined) continue;
+        out[fd.name] = fd.type === 'string' ? String(value) : Number(value);
+      }
+    }
+  }
+  if (!font && !renamed) return null;
+  const p = kind ? out[kind.name] : null;
+  return { row: out, phanLoai: typeof p === 'string' && p.trim() ? p.trim() : null, font, renamed };
+}
+
+/** phanLoai of a row (font repaired), '' when the class has none. */
+function labelOf(meta: GdbClass, row: Record<string, GdbValue> | undefined): string {
+  const field = meta.fields.find((f) => f.name.toLowerCase() === 'phanloai' && f.type === 'string')?.name;
+  const v = field && row ? row[field] : null;
+  return typeof v === 'string' ? repairVietnamese(v).trim() : '';
+}
 
 /** dienTich written ≠ the area of the shape (beyond 1 m² and 0,5 %): hosoquyhoach.gis.vn "Sai lệch diện tích". */
 const areaDiffers = (declared: number, actual: number) => Math.abs(declared - actual) > Math.max(1, 0.005 * actual);
@@ -212,9 +265,29 @@ export function fixSourceTopology(sources: { key: string; name: string; database
   const overrides = new Map<string, Map<string, string>>();
   const notes: string[] = [];
   let named = 0;
+  let renamed = 0;
+  let repaired = 0;
+  // The Mục of the land-use legend the uploaded land classes speak (no drawing colours here): a vote over their labels.
+  const landSection = landSectionOf(
+    read.flatMap((r) => r.classes.filter((c) => c.meta.name === 'ChucNangSuDungDat_A').flatMap((c) => c.tc.features.map((f) => labelOf(c.meta, (f as RowFeature).row)))),
+  );
   for (const r of read) {
     const usable = r.classes.filter((c) => !ranhWkt || !c.meta.wkt || sameSr(c.meta.wkt, ranhWkt));
     if (!usable.some((c) => c.tc.features.length)) continue;
+    // Attributes first (font errors, phanLoai as Phụ lục I): the topology rules compare phanLoai — two lines of one
+    // network drawn over each other are a duplicate only once they carry the same name.
+    const touched = new Set<RowFeature>();
+    for (const c of usable) {
+      for (const f of c.tc.features as RowFeature[]) {
+        const fix = fixAttributes(c.meta, f.row, r.db, landSection);
+        if (!fix) continue;
+        f.row = fix.row;
+        f.phanLoai = fix.phanLoai;
+        touched.add(f);
+        if (fix.font) repaired++;
+        if (fix.renamed) renamed++;
+      }
+    }
     const before = new Map(usable.map((c) => [c.tc, c.tc.features.slice() as RowFeature[]]));
     // The planning area of QuyHoach for every geodatabase, as the check after writing measures them.
     const stats = fixTopology(
@@ -230,7 +303,7 @@ export function fixSourceTopology(sources: { key: string; name: string; database
       const nameField = c.meta.fields.find((f) => f.name.toLowerCase() === 'tendoituong' && f.type === 'string')?.name;
       const kindField = c.meta.fields.find((f) => f.name.toLowerCase() === 'phanloai' && f.type === 'string')?.name;
       const unnamed = (f: RowFeature) => !!nameField && !!f.row && !String(f.row[nameField] ?? '').trim();
-      const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry) || unnamed(f));
+      const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry) || unnamed(f) || touched.has(f));
       if (!changed) continue;
       const keep = c.meta.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !/^shape_(length|area)$/i.test(f.name));
       // A feature split by the fix (separate polygons, a road cut at a crossing) keeps its OBJECTID on its first piece;
@@ -250,7 +323,7 @@ export function fixSourceTopology(sources: { key: string; name: string; database
             if (n === 'chieudai' && f.geometry.type === 'MultiLineString') props[fd.name] = Math.round(lineLen(f.geometry.coordinates) * 100) / 100;
           }
           if (nameField && unnamed(f)) {
-            const kind = kindField ? f.row![kindField] : null;
+            const kind = kindField ? props[kindField] : null;
             props[nameField] = defaultTenDoiTuong({ db: r.db, cls: c.meta.name }, { phanLoai: typeof kind === 'string' ? kind : null });
             named++;
           }
@@ -273,7 +346,11 @@ export function fixSourceTopology(sources: { key: string; name: string; database
     }
     for (const n of topologyNotes(stats)) notes.push(`${r.db}: ${n}`);
     if (named) notes.push(`${r.db}: điền tenDoiTuong cho ${named} đối tượng chưa có tên (theo phanLoai / tên lớp)`);
+    if (renamed) notes.push(`${r.db}: đổi phanLoai của ${renamed} đối tượng sang tên ký hiệu Phụ lục I (nhãn cũ chuyển sang ghiChu)`);
+    if (repaired) notes.push(`${r.db}: sửa lỗi bảng mã font (TCVN3/VNI) ở ${repaired} đối tượng`);
     named = 0;
+    renamed = 0;
+    repaired = 0;
     const skipped = r.classes.length - usable.length;
     if (skipped) notes.push(`${r.db}: ${skipped} lớp khác hệ tọa độ với ranh quy hoạch — chưa sửa topology`);
   }

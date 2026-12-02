@@ -172,3 +172,4 @@ export function decodeStyleBatch(items: { style: string; raw: string; isMText?: 
   }
   return out;
 }
+export { repairVietnamese, hasFontError } from './repair';

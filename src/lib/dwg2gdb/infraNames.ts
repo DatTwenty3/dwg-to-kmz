@@ -7,6 +7,7 @@
 // fields of the template made for it (dienThe, capDienThe, loaiChatLieuTraiMat…), and the old label to ghiChu.
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import type { CategoryStyle, ClassData, GisFeature } from './features';
+import { appendixName, landUseOfAppendixName, symbolsOfSection } from './tt16Symbols';
 
 /** Every name the rules below write (the Mục 8 legend entries used). */
 export const MUC8_NAMES = [
@@ -40,7 +41,7 @@ export const MUC8_NAMES = [
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase();
 
-interface Renamed {
+export interface Renamed {
   phanLoai: string;
   /** Template fields to fill when the feature has no value yet (labels of their domain, or plain values). */
   set?: Record<string, { domain?: string; value: string | number }>;
@@ -155,7 +156,7 @@ export function infraNames(classes: ClassData[]): number {
   return renamed;
 }
 
-function applySet(db: string, f: GisFeature, r: Renamed) {
+export function applySet(db: string, f: GisFeature, r: Renamed) {
   for (const [field, v] of Object.entries(r.set ?? {})) {
     if (f.attrs?.[field] !== undefined) continue;
     const value = v.domain ? domainCode(db, v.domain, String(v.value)) : v.value;
@@ -176,4 +177,35 @@ export function renameStyles(styles: CategoryStyle[], to: Map<string, string>): 
     else old.count += s.count;
   }
   return [...merged.values()];
+}
+
+/**
+ * phanLoai against the legend of Phụ lục I, as /kiem-tra reports it and Chuẩn hóa TT16 fixes it. `ok` = the class has
+ * no rule or the value is a legend name; otherwise `to` is the name to write (null = no name can be told from the
+ * value: a land use the Mục has no symbol for, or no Mục known). `landSection` = the Mục of the land-use legend.
+ */
+export function catalogCheck(cls: string, value: string, landSection: number | null): { ok: boolean; to: Renamed | null } {
+  const v = value.trim();
+  if (!v) return { ok: true, to: null };
+  if (cls === 'ChucNangSuDungDat_A') {
+    if (landUseOfAppendixName(v)) return { ok: true, to: null };
+    const name = landSection ? appendixName(landSection, v) : null;
+    return { ok: false, to: name ? { phanLoai: name } : null };
+  }
+  const r = muc8Name(cls, v);
+  if (!r) return { ok: true, to: null };
+  return r.phanLoai === v ? { ok: true, to: null } : { ok: false, to: r };
+}
+
+/** The Mục whose land-use legend names most of these labels (Chuẩn hóa TT16 of a geodatabase: no drawing, no colours). */
+export function landSectionOf(labels: Iterable<string>): number | null {
+  const votes = new Map<number, number>();
+  for (const l of labels) {
+    for (const s of [7, 6, 5, 4, 3, 2]) {
+      if (appendixName(s, l.trim()) || symbolsOfSection(s).some((x) => x.name === l.trim())) votes.set(s, (votes.get(s) ?? 0) + 1);
+    }
+  }
+  let best: number | null = null;
+  for (const [s, n] of votes) if (best === null || n > votes.get(best)!) best = s;
+  return best;
 }

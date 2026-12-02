@@ -9,6 +9,7 @@ import { tt16Wkt } from '@/lib/gdb/tt16Schema';
 import { buildSchemaGpkg } from '@/lib/gdb/schemaGpkg';
 import { TT16_SCHEMA } from '@/lib/gdb/tt16Schema';
 import { auditGdbs, fixSourceTopology } from '@/lib/gdb/topologyCheck';
+import { landUseOfAppendixName } from '@/lib/dwg2gdb/tt16Symbols';
 import { readTable } from '@/lib/gdb';
 import initSqlJs from 'sql.js';
 import { FIXTURE_HAMGIANG, FIXTURE_HOSOGIS } from '../fixtures';
@@ -189,12 +190,12 @@ describe('topology fixed by the normalisation', () => {
       layer('RanhGioiQuyHoach_A', 'ViTriRanhGioi', 'MULTIPOLYGON', [{ type: 'Feature', properties: { phanLoai: 'Ranh', ngayQDQH: '2025-03-04T00:00:00' }, geometry: { type: 'MultiPolygon', coordinates: sq(0, 0, 500, 500) } }]),
       layer('ChucNangSuDungDat_A', 'QuyHoachSuDungDat', 'MULTIPOLYGON', [
         { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'Lô A', danSo: 120 }, geometry: { type: 'MultiPolygon', coordinates: sq(10, 10, 110, 110) } },
-        { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'Lô B', danSo: 80 }, geometry: { type: 'MultiPolygon', coordinates: sq(100, 10, 200, 110) } },
+        { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'NHÀ PHƯƠNG THẠNHÏ', danSo: 80 }, geometry: { type: 'MultiPolygon', coordinates: sq(100, 10, 200, 110) } },
       ]),
       layer('MangLuoiGiaoThongDuongBo_L', 'QuyHoachGiaoThong', 'MULTILINESTRING', [
-        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 1' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 0, y + 300], [x + 400, y + 300]]] } },
-        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 2' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 200, y + 200], [x + 200, y + 300.6]]] } },
-        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 3' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 450, y + 400], [x + 650, y + 400]]] } },
+        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 1', ghiChu: '' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 0, y + 300], [x + 400, y + 300]]] } },
+        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 2', ghiChu: '' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 200, y + 200], [x + 200, y + 300.6]]] } },
+        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: '', ghiChu: '' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 450, y + 400], [x + 650, y + 400]]] } },
       ]),
     ];
     for (const l of layers) {
@@ -210,6 +211,8 @@ describe('topology fixed by the normalisation', () => {
     const topo = fixSourceTopology(sources);
     expect(topo.layers.map((l) => l.cls).sort()).toEqual(['ChucNangSuDungDat_A', 'MangLuoiGiaoThongDuongBo_L']);
     expect(topo.notes.join(' | ')).toMatch(/Khoét 1 vùng/);
+    // Attributes as hosoquyhoach.gis.vn checks them: the empty name, the font error, phanLoai outside Phụ lục I.
+    expect(topo.notes.join(' | ')).toMatch(/điền tenDoiTuong cho 1 .*đổi phanLoai của 3 .*sửa lỗi bảng mã font .* 1 đối tượng/);
     const paths = [`${work}/in/s0.gdb.zip`];
     const zip = new JSZip();
     for (const [, e] of g.files) zip.file(`QuyHoach.gdb/${e.path.slice(e.path.lastIndexOf('/') + 1)}`, await e.read());
@@ -240,11 +243,13 @@ describe('topology fixed by the normalisation', () => {
     const land = [...cat.classes.find((c) => c.name === 'ChucNangSuDungDat_A')!.rows()];
     expect(land.map((r) => [r.OBJECTID, r.tenDoiTuong, r.danSo, r.maDoiTuong])).toEqual([
       [1, 'Lô A', 120, '86QHC1000001-ChucNangSuDungDat_A-1'],
-      [2, 'Lô B', 80, '86QHC1000001-ChucNangSuDungDat_A-2'],
+      [2, 'NHÀ PHƯƠNG THẠNH', 80, '86QHC1000001-ChucNangSuDungDat_A-2'],
     ]);
     const roads = [...cat.classes.find((c) => c.name === 'MangLuoiGiaoThongDuongBo_L')!.rows()];
     // Đường 3 runs 150 m past the boundary: cut to its 50 m inside.
-    expect(roads.map((r) => [r.OBJECTID, r.tenDoiTuong, Math.round(Number(r.Shape_Length))])).toEqual([[1, 'Đường 1', 400], [2, 'Đường 2', 100], [3, 'Đường 3', 50]]);
+    expect(roads.map((r) => [r.OBJECTID, r.tenDoiTuong, Math.round(Number(r.Shape_Length))])).toEqual([[1, 'Đường 1', 400], [2, 'Đường 2', 100], [3, 'Tim đường', 50]]);
+    expect(roads.map((r) => [r.phanLoai, r.ghiChu])).toEqual([['Tim đường', 'Đường'], ['Tim đường', 'Đường'], ['Tim đường', 'Đường']]);
+    expect(land.every((r) => landUseOfAppendixName(String(r.phanLoai)))).toBe(true);
     const ranh = [...cat.classes.find((c) => c.name === 'RanhGioiQuyHoach_A')!.rows()];
     expect(ranh).toHaveLength(1);
   }, 120_000);

@@ -242,7 +242,7 @@ export const TT16_FIELDS: Tt16Field[] = [
   { name: 'maThongTinQH', alias: 'Mã thông tin quy hoạch', length: 15, valueRequired: true },
   { name: 'maHoSoQH', alias: 'Mã hồ sơ quy hoạch', length: 15, valueRequired: true },
   { name: 'maDoiTuong', alias: 'Mã đối tượng', length: 100, valueRequired: false },
-  { name: 'tenDoiTuong', alias: 'Tên đối tượng', length: 100, valueRequired: false },
+  { name: 'tenDoiTuong', alias: 'Tên đối tượng', length: 100, valueRequired: true },
   { name: 'phanLoai', alias: 'Phân loại', length: 250, valueRequired: false },
   { name: 'ghiChu', alias: 'Ghi chú', length: 250, valueRequired: false },
 ];

@@ -2,6 +2,8 @@
 import type { GdbClass, GdbCatalog, GdbSource } from './catalog';
 import { assessCrs, unionExtent, type CrsCheck } from './crs';
 import { schemaClass, type Tt16SchemaClass } from './tt16Schema';
+import { catalogCheck } from '@/lib/dwg2gdb/infraNames';
+import { hasFontError, repairVietnamese } from '@/lib/text/repair';
 import {
   CLASS_NAME_RE,
   DATASET_NAME_RE,
@@ -34,6 +36,10 @@ export const RULE_HINT = {
     'maThongTinQH = 12 chữ số <mã tỉnh 2><năm trình duyệt 2><cấp độ 1–4><loại QH 1–5><điều chỉnh 0–2><5 số>, vd. 012511012345 (NĐ 111/2024/NĐ-CP, Điều 4 TT 24/2025/TT-BXD).',
   maDoiTuong: 'maDoiTuong = <maHoSoQH>-<Tên lớp>-<ObjectID>; maHoSoQH sai thì maDoiTuong cũng sai.',
   extra: 'Ngoài các trường của lớp trong mẫu cấu trúc dữ liệu của Bộ Xây dựng (6 trường quy định maThongTinQH, maHoSoQH, maDoiTuong, tenDoiTuong, phanLoai, ghiChu + các trường riêng của lớp) — không tính OBJECTID, Shape, Shape_Length, Shape_Area.',
+  tenDoiTuong: 'tenDoiTuong là trường bắt buộc (bộ kiểm tra hồ sơ quy hoạch báo lỗi khi để trống). Nút "Chuẩn hóa TT16" điền tên mặc định theo phanLoai (hoặc tên lớp) cho đối tượng chưa có tên.',
+  phanLoai:
+    'phanLoai phải là tên ký hiệu trong Phụ lục I của Thông tư 16: loại đất theo bảng ký hiệu của Mục (2–7) của đồ án, hạ tầng theo Mục 8 ("Tuyến điện nổi", "Đường ống cấp nước", "Quốc lộ", "Tim đường"…). Nút "Chuẩn hóa TT16" đổi sang tên ký hiệu khi nhận ra được (nhãn cũ chuyển sang ghiChu).',
+  font: 'Chữ còn lỗi bảng mã font (TCVN3/ABC hoặc VNI chưa chuyển sang Unicode, hay dấu thanh gõ thừa kiểu VNI như "THẠNHÏ"). Nút "Chuẩn hóa TT16" chuyển sang Unicode dựng sẵn.',
   template: 'Mẫu cấu trúc dữ liệu HoSoGIS của Bộ Xây dựng (CTDL_QuyHoachDTNT_TT16): mỗi lớp có 6 trường quy định và các trường riêng (tên, kiểu, độ dài, danh mục giá trị). Nút "Chuẩn hóa TT16" dựng lại đúng mẫu.',
 };
 
@@ -124,6 +130,9 @@ export function cellProblem(field: string, value: unknown, ctx: { oid: unknown; 
   const v = value === null || value === undefined ? '' : String(value).trim();
   if (f === 'mahosoqh') return !v ? 'Chưa nhập' : parseMaHoSo(v) ? null : 'Sai mẫu mã hồ sơ';
   if (f === 'mathongtinqh') return !v ? 'Chưa nhập' : parseMaThongTin(v) ? null : 'Sai mẫu mã thông tin quy hoạch (12 chữ số)';
+  if (f === 'tendoituong' && !v) return 'Chưa nhập';
+  if (v && typeof value === 'string' && hasFontError(value)) return `Lỗi bảng mã font — đúng là "${repairVietnamese(value)}"`;
+  if (f === 'phanloai' && v && !catalogCheck(ctx.className, v, null).ok) return 'Không theo tên ký hiệu Phụ lục I';
   if (f === 'madoituong') {
     if (!v) return null;
     const m = /^(.*)-(.+)-0*(\d+)$/.exec(v);
@@ -254,6 +263,12 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
   let badMaThongTinSample = '';
   let badMaDoiTuongSample = '';
   let total = 0;
+  // Font encoding errors in any text field; phanLoai outside the legend of Phụ lục I.
+  const fontErr = new Map<string, { n: number; sample: string }>();
+  const textFields = cls.fields.filter((f) => f.type === 'string');
+  const fPhanLoai = wanted.find((w) => w.spec.name === 'phanLoai')?.field ?? null;
+  let badPhanLoai = 0;
+  const badPhanLoaiValues = new Map<string, number>();
   const fMaHoSo = wanted.find((w) => w.spec.name === 'maHoSoQH')?.field ?? null;
   const fMaDoiTuong = wanted.find((w) => w.spec.name === 'maDoiTuong')?.field ?? null;
   for (const row of cls.rows()) {
@@ -270,6 +285,20 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
       if (!w.field) continue;
       const v = row[w.field.name];
       if (v !== null && v !== undefined && String(v).trim() !== '') filled.set(w.spec.name, (filled.get(w.spec.name) ?? 0) + 1);
+    }
+    for (const f of textFields) {
+      const v = row[f.name];
+      if (typeof v !== 'string' || !hasFontError(v)) continue;
+      const e = fontErr.get(f.name) ?? { n: 0, sample: v };
+      e.n++;
+      fontErr.set(f.name, e);
+    }
+    if (fPhanLoai) {
+      const v = String(row[fPhanLoai.name] ?? '').trim();
+      if (v && !catalogCheck(cls.name, v, null).ok) {
+        badPhanLoai++;
+        badPhanLoaiValues.set(v, (badPhanLoaiValues.get(v) ?? 0) + 1);
+      }
     }
     const ma = fMaHoSo ? String(row[fMaHoSo.name] ?? '').trim() : '';
     if (fMaHoSo && ma) {
@@ -312,7 +341,12 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     else if (field.length > spec.length) fi.push({ level: 'warn', text: `Độ dài ${field.length} — quy định ${spec.length}` });
     const n = filled.get(spec.name) ?? 0;
     const of = (k: number) => `${k.toLocaleString('vi-VN')}/${total.toLocaleString('vi-VN')} đối tượng`;
-    if (spec.valueRequired && total > 0 && n < total) fi.push({ level: 'error', text: `Chưa nhập — ${of(total - n)}` });
+    if (spec.valueRequired && total > 0 && n < total)
+      fi.push({ level: 'error', text: `Chưa nhập — ${of(total - n)}`, hint: spec.name === 'tenDoiTuong' ? RULE_HINT.tenDoiTuong : undefined });
+    if (spec.name === 'phanLoai' && badPhanLoai) {
+      const top = [...badPhanLoaiValues].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => v);
+      fi.push({ level: 'warn', text: `Không theo tên ký hiệu Phụ lục I — ${of(badPhanLoai)}`, example: top.join('; '), hint: RULE_HINT.phanLoai });
+    }
     if (spec.name === 'maThongTinQH' && badMaThongTin)
       fi.push({ level: 'error', text: `Sai mẫu mã thông tin quy hoạch — ${of(badMaThongTin)}`, example: badMaThongTinSample, hint: RULE_HINT.maThongTinQH });
     if (spec.name === 'maHoSoQH' && badMaHoSo)
@@ -355,6 +389,8 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     if (f.type !== t.type || (t.type === 'string' && f.length < (t.length ?? 0)))
       issues.push({ level: 'warn', field: f.name, text: `Kiểu ${typeName[f.type] ?? f.type}${f.type === 'string' ? ` ${f.length}` : ''} — mẫu là ${want}`, hint: RULE_HINT.template });
   }
+  for (const [field, e] of fontErr)
+    issues.push({ level: 'error', field, text: `Lỗi bảng mã font (TCVN3/VNI) — ${e.n.toLocaleString('vi-VN')} giá trị`, example: e.sample, hint: RULE_HINT.font });
   for (const f of extraFields) issues.push({ level: 'warn', field: f, text: 'Trường dư — ngoài các trường của mẫu', hint: RULE_HINT.extra });
   return { fields, extraFields, issues, sample: { columns, rows: sampleRows, total } };
 }

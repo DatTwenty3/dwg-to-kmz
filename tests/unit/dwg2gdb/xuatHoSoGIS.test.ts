@@ -83,7 +83,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
     const ring = b!.ring;
 
     // ── Name, province, KTT: from the title blocks and the location, as the page pre-selects them.
-    const mainTexts = folder.drawings.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc));
+    const mainTexts = [...folder.drawings.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc)), ...folder.frameTexts];
     const province = provinceFromTexts(mainTexts);
     const projectTitle =
       mainTexts

@@ -177,7 +177,8 @@ async function load(files: { path: string; file: File }[]) {
         return d ? [(d.bbox[0][0] + d.bbox[1][0]) / 2, (d.bbox[0][1] + d.bbox[1][1]) / 2] : null;
       })();
   // The province named in the main drawings' title blocks settles which KTT fits.
-  const mainTexts = parsed.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc));
+  // Title-block files nobody references come after the maps: only used when the maps say nothing (hồ sơ Bình Phú).
+  const mainTexts = [...parsed.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc)), ...folder.frameTexts];
   const province = provinceFromTexts(mainTexts);
   const projectTitle =
     mainTexts

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { parseDwg } from '@/lib/cad';
 import { isWasmTrap } from '@/lib/cad/dwg';
 import type { CadDocument, CadEntity } from '@/lib/cad/types';
-import { analyzeDrawings, loadFolder } from '@/lib/dwg2gdb';
+import { analyzeDrawings, loadFolder, provinceFromTexts } from '@/lib/dwg2gdb';
 import { WASM_DIR } from '../fixtures';
 
 const line = (layer: string): CadEntity => ({ kind: 'polyline', layer, color: '#ffffff', points: [[0, 0], [1, 1]], closed: false });
@@ -28,6 +28,28 @@ describe('a drop of xref-named files only', () => {
     const folder = await loadFolder([input('QH06 GIAO THONG.dwg'), input('XRED_GIAO THONG.dwg')], async () => doc([line('A')]));
     expect(folder.drawings.map((d) => d.name)).toEqual(['QH06 GIAO THONG.dwg']);
     expect(folder.unused.map((u) => u.name)).toEqual(['XRED_GIAO THONG.dwg']);
+  });
+});
+
+describe('title-block files nobody references', () => {
+  const txt = (t: string): CadEntity => ({ kind: 'text', layer: 'TEXT', color: '#ffffff', text: t, position: [0, 0], height: 1, rotation: 0, hAlign: 'left', vAlign: 'baseline' });
+  it('give their words (the province of the project) without becoming drawings (hồ sơ Bình Phú)', async () => {
+    const parse = async (f: { name: string }) => (/KHUNG/.test(f.name) ? doc([txt('UBND TỈNH VĨNH LONG')]) : doc([line('A')]));
+    const folder = await loadFolder([input('HT SDD.dwg'), input('XREF - KHUNG TEN BINH PHU.dwg'), input('Xr_nen.dwg')], parse);
+    expect(folder.drawings.map((d) => d.name)).toEqual(['HT SDD.dwg']);
+    expect(folder.unused.map((u) => u.name).sort()).toEqual(['XREF - KHUNG TEN BINH PHU.dwg', 'Xr_nen.dwg']);
+    expect(folder.frameTexts).toEqual(['UBND TỈNH VĨNH LONG']);
+    expect(provinceFromTexts(folder.frameTexts)?.name).toMatch(/Vĩnh Long/);
+  });
+
+  it('an unreadable title block only loses its hint', async () => {
+    const parse = async (f: { name: string }) => {
+      if (/khung/i.test(f.name)) throw new Error('hỏng');
+      return doc([line('A')]);
+    };
+    const folder = await loadFolder([input('HT SDD.dwg'), input('KHUNG TEN.dwg')], parse);
+    expect(folder.failed).toEqual([]);
+    expect(folder.frameTexts).toEqual([]);
   });
 });
 

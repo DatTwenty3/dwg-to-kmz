@@ -10,6 +10,7 @@ import { drawingTexts, findBoundary, insideFlags, layerRows, pickBoundary, type 
 import { findLabelBoxesAcross, LABEL_BOX_REASON } from './labelBox';
 import { findSuspectBoxesAcross } from './suspectBox';
 import { guessRole, roleById, type RoleId } from './roles';
+import { foldVietnamese } from '@/lib/geo/provinces';
 import { pickSection } from './section';
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import { compactName, LAND_USE_M1, layerLandUse, sameLandUse, suggest, type GeomKind } from './suggest';
@@ -63,6 +64,9 @@ export interface FolderInput extends FolderFile {
   read: () => Promise<ArrayBuffer>;
 }
 
+/** A title-block file ("KHUNG TEN.dwg", "XREF - KHUNG TEN BINH PHU.dwg", "Khung A1.dxf"). */
+export const isFrameName = (name: string) => /(?:^|[^a-z])khung(?:$|[^a-z])/.test(foldVietnamese(name.replace(/^.*[\\/]/, '')));
+
 export interface LoadedFolder {
   drawings: ParsedDrawing[];
   /** Xref-like files nobody references (frames, title blocks…) — not read. */
@@ -71,6 +75,11 @@ export interface LoadedFolder {
   missingXrefs: string[];
   /** Files that could not be read ("QH05.dwg: lỗi…") — skipped, the rest of the folder is still used. */
   failed: string[];
+  /**
+   * Texts of the title-block files among [unused] ("XREF - KHUNG TEN BINH PHU.dwg"): no drawing references them, but
+   * they name the province and the project ("TỈNH VĨNH LONG") when the maps themselves do not (hồ sơ Bình Phú).
+   */
+  frameTexts: string[];
 }
 
 /**
@@ -178,11 +187,22 @@ export async function loadFolder(
       owner: { id: owner.id, name: host.name, role },
     });
   }
+  const unused = cad.filter((f) => isXrefName(f) && !docs.has(f.id) && !unreadable.has(f.id) && resolveXref(f.name, f.path, cad)?.id === f.id);
+  // Title blocks are small: read them for their words only (not drawings, not counted as failures).
+  const frameTexts: string[] = [];
+  for (const f of unused.filter((u) => isFrameName(u.name)).slice(0, 8)) {
+    try {
+      frameTexts.push(...drawingTexts(await parse(f, await f.read())));
+    } catch {
+      // A title block that cannot be read only loses its hint.
+    }
+  }
   return {
     drawings: [...main, ...xrefDrawings],
-    unused: cad.filter((f) => isXrefName(f) && !docs.has(f.id) && !unreadable.has(f.id) && resolveXref(f.name, f.path, cad)?.id === f.id).map(({ id, name, path }) => ({ id, name, path })),
+    unused: unused.map(({ id, name, path }) => ({ id, name, path })),
     missingXrefs: missing,
     failed,
+    frameTexts,
   };
 }
 
@@ -308,10 +328,10 @@ export function analyzeDrawings(parsed: ParsedDrawing[], section?: number | null
   else {
     const titles = parsed.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc));
     const roleOf = new Map(drawings.map((d) => [d.id, d.role]));
-    const tallyHatches = (use: (p: ParsedDrawing) => boolean) => {
+    const tallyHatches = (pick: (p: ParsedDrawing) => boolean) => {
       const counts = new Map<string, number>();
       for (const p of parsed) {
-        if (!use(p)) continue;
+        if (!pick(p)) continue;
         const flags = inside.get(p.id)!;
         p.doc.entities.forEach((e, i) => {
           if (e.kind !== 'polygon' || !flags[i]) return;

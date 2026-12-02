@@ -44,6 +44,8 @@ const ON_LINE_M = 0.01;
 /** Two lines closer than this, running the same way, lie on each other. */
 const LINE_TOL = 0.05;
 const MIN_PIECE_M = 1;
+/** A line shorter than LONG_LINE_M is cut back only when the overshoot is this small a part of it. */
+const SHORT_CUT = 0.2;
 /** Bigger classes are left as they are for the slow steps (the browser would hang). */
 const MAX_CUT = 60_000;
 const MAX_UNION = 40_000;
@@ -143,7 +145,7 @@ function cleanMulti(m: Multi, tol = XY_TOLERANCE): Multi {
  * storage grid such a needle crosses itself (Long Hiệp: a 2 mm excursion and back, 0,2 mm apart); GEOS MakeValid
  * cannot help as its repair is rounded again on writing. The area given up is below tol × the needle's length.
  */
-function despike(r: Ring, tol = XY_TOLERANCE): Ring {
+function despike(r: Ring, tol = XY_TOLERANCE, nodes?: Set<string>): Ring {
   const pts: Pt[] = r.length > 1 && dist(r[0], r[r.length - 1]) === 0 ? r.slice(0, -1) : r.slice();
   let i = 0;
   let seen = 0;
@@ -165,9 +167,11 @@ function despike(r: Ring, tol = XY_TOLERANCE): Ring {
       pts.splice(Math.min(k, j), 1);
     } else if (ux * vx + uy * vy > 0 && Math.abs(ux * vy - uy * vx) / Math.max(Math.hypot(ux, uy), Math.hypot(vx, vy)) < tol) {
       pts.splice(k, 1);
-    } else if (toSegment(b, a, c).d < tol / 2) {
+    } else if (toSegment(b, a, c).d < tol / 2 && !nodes?.has(vkey(b))) {
       // Straight through within half a millimetre: on the storage grid such a vertex can fold the ring onto itself
-      // (Bình Phú: a 0,36 mm hairline triangle split off as a part of its own by MakeValid when written).
+      // (Bình Phú: a 0,36 mm hairline triangle split off as a part of its own by MakeValid when written). A node shared
+      // with another feature stays: dropped on one side only, the two would round apart (an overlap of 0,05 m² along
+      // a 300 m edge).
       pts.splice(k, 1);
     } else {
       i = k + 1;
@@ -180,7 +184,7 @@ function despike(r: Ring, tol = XY_TOLERANCE): Ring {
   }
   return [...pts, pts[0].slice() as Pt];
 }
-const despikeMulti = (m: Multi): Multi => m.map((p) => p.map((r) => despike(r)));
+const despikeMulti = (m: Multi, nodes?: Set<string>): Multi => m.map((p) => p.map((r) => despike(r, XY_TOLERANCE, nodes)));
 
 /** Coordinates on the grid the geodatabase stores (origin + 1/XYScale, TT16_XY), as GDAL will round them when writing. */
 const grid = (v: number, origin: number) => origin + Math.round((v - origin) * TT16_XY.xyScale) / TT16_XY.xyScale;
@@ -262,11 +266,11 @@ function splitTouching(m: Multi): Multi {
  * Valid as written: the polygon on the storage grid, made valid again (the rounding can make a thin spike cross itself), and
  * once more on the grid. Only exact repeats are dropped here — merging close vertices is what made spikes cross.
  */
-function validOnGrid(m: Multi): Multi {
-  let cur = onGrid(despikeMulti(m));
+function validOnGrid(m: Multi, nodes?: Set<string>): Multi {
+  let cur = onGrid(despikeMulti(m, nodes));
   for (let pass = 0; pass < 2; pass++) {
     try {
-      const v = cleanMulti(despikeMulti(onGrid(polygonClipping.union(cur as never) as Multi)), 0.5 / TT16_XY.xyScale);
+      const v = cleanMulti(despikeMulti(onGrid(polygonClipping.union(cur as never) as Multi), nodes), 0.5 / TT16_XY.xyScale);
       if (!v.length) break;
       cur = v;
     } catch {
@@ -489,7 +493,7 @@ function union(list: Multi[]): Multi | null {
 }
 
 /** Overlaps resolved: from the smallest polygon up, each is cut by the (final) smaller ones it overlaps. */
-function cutOverlaps(features: GisFeature[]): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
+function cutOverlaps(features: GisFeature[], only?: Set<number>): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
   const items = features.map((f, i) => ({ i, m: geomOf(f), area: multiArea(geomOf(f)), box: multiBox(geomOf(f)) }));
   const order = items.slice().sort((a, b) => a.area - b.area || a.i - b.i);
   const index = new SegIndex(cellFor(boxOf(items.flatMap((t) => [[t.box[0], t.box[1]], [t.box[2], t.box[3]]])), items.length));
@@ -501,7 +505,8 @@ function cutOverlaps(features: GisFeature[]): { features: GisFeature[]; cut: num
   for (const it of order) {
     const others = new Set<number>();
     for (const s of index.near(it.box, 0)) others.add(s.owner);
-    const subtract = [...others].map((o) => final.get(o)!).filter((o) => o && boxesMeet(o.box, it.box) && o.area > 0);
+    // (`only`: the features just moved — a pair of two others is as it was)
+    const subtract = [...others].map((o) => final.get(o)!).filter((o) => o && boxesMeet(o.box, it.box) && o.area > 0 && (!only || only.has(it.i) || only.has(o.i)));
     if (subtract.length) {
       const d = difference(it.m, subtract.map((o) => o.m));
       failed += d.failed;
@@ -546,11 +551,57 @@ const isGap = (hole: Ring) => {
   return a < GAP_SMALL_M2 || (2 * a) / ringLength(hole) < GAP_THIN_M;
 };
 
+/** A hole of the land use lying (half of it or more) under the road surfaces: the road cut out of the parcels, not a gap. */
+function underRoad(hole: Ring, roads: Multi[]): boolean {
+  if (!roads.length) return false;
+  const hb = boxOf(hole);
+  const near = roads.filter((m) => boxesMeet(multiBox(m), hb));
+  if (!near.length) return false;
+  const r = attempt('intersection', [[hole]], near);
+  return !!r && multiArea(r) >= 0.5 * ringArea(hole);
+}
+
+/** Land use cut where it lies on the road surfaces (hosoquyhoach.gis.vn "Lô đất đè giao thông": a parcel is cut along the
+ *  red line, the road is no parcel's). Returns the parcels and how many were cut. */
+function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
+  if (!roads.length) return { features, cut: 0, dropped: 0, failed: 0 };
+  const rb = roads.map(multiBox);
+  let cut = 0;
+  let dropped = 0;
+  let failed = 0;
+  const out: GisFeature[] = [];
+  for (const f of features) {
+    const m = geomOf(f);
+    const b = multiBox(m);
+    const near = roads.filter((_, k) => boxesMeet(rb[k], b));
+    if (!near.length) {
+      out.push(f);
+      continue;
+    }
+    const d = difference(m, near);
+    failed += d.failed;
+    const rest = cleanMulti(d.m);
+    const before = multiArea(m);
+    const after = multiArea(rest);
+    if (before - after <= ROAD_OVERLAP_M2) {
+      out.push(f);
+      continue;
+    }
+    if (after < SLIVER_M2) {
+      dropped++;
+      continue;
+    }
+    cut++;
+    out.push({ ...f, geometry: { type: 'MultiPolygon', coordinates: withoutSlivers(rest) } });
+  }
+  return { features: out, cut, dropped, failed };
+}
+
 /** Holes of the union that are gaps go to the polygon sharing the longest edge with them. */
-function fillGaps(features: GisFeature[]): { features: GisFeature[]; filled: number; failed: boolean } {
+function fillGaps(features: GisFeature[], keepOut: Multi[] = []): { features: GisFeature[]; filled: number; failed: boolean } {
   const whole = union(features.map(geomOf));
   if (!whole) return { features, filled: 0, failed: true };
-  const holes = whole.flatMap((p) => p.slice(1)).filter(isGap);
+  const holes = whole.flatMap((p) => p.slice(1)).filter((h) => isGap(h) && !underRoad(h, keepOut));
   if (!holes.length) return { features, filled: 0, failed: false };
   const geoms = features.map(geomOf);
   const boxes = geoms.map(multiBox);
@@ -711,6 +762,124 @@ const JAG_MARGIN_M = 2 / TT16_XY.xyScale;
 const vkey = (p: Pt) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
 
 /**
+ * Holes touching each other at vertices can close round a piece of the polygon (Long Hiệp HienTrang: three houses in a
+ * canal leave a 0,5 m² triangle of canal between them): its interior is then in two pieces, which GEOS's MakeValid
+ * splits on writing. Rebuilt as the shell minus its holes, the piece comes out as a part of its own (split off, then
+ * given to a neighbour as a sliver). Returns the features and how many were rebuilt.
+ */
+function separateIslands(features: GisFeature[]): { features: GisFeature[]; rebuilt: number } {
+  let rebuilt = 0;
+  const out = features.map((f) => {
+    const m = geomOf(f);
+    if (!m.some((p) => p.length > 2)) return f;
+    let touching = false;
+    for (const p of m) {
+      if (p.length < 3) continue;
+      const seen = new Map<string, number>();
+      p.slice(1).forEach((h, k) => {
+        for (const v of h.slice(1)) {
+          const o = seen.get(vkey(v));
+          if (o !== undefined && o !== k) touching = true;
+          seen.set(vkey(v), k);
+        }
+      });
+      if (touching) break;
+    }
+    if (!touching) return f;
+    const n: Multi = [];
+    for (const p of m) {
+      const t = p.length > 2 ? retrace(p) : null;
+      if (!t) n.push(p);
+      else n.push(...t);
+    }
+    if (n.length <= m.length) return f;
+    rebuilt++;
+    return { ...f, geometry: { type: 'MultiPolygon' as const, coordinates: n } };
+  });
+  return { features: out, rebuilt };
+}
+
+/**
+ * The faces of a polygon whose rings touch at vertices, traced edge by edge with the interior on the left (at a vertex
+ * with several ways on, the first clockwise from the way back): each closed walk is a shell (counter-clockwise) or a
+ * hole, given to the smallest shell around it. Null when the rings do not form clean faces (shared edges).
+ */
+function retrace(p: Ring[]): Multi | null {
+  const signed = (r: Ring) => {
+    let a = 0;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] - r[0][0]) * (r[i][1] - r[0][1]) - (r[i][0] - r[0][0]) * (r[j][1] - r[0][1]);
+    return a / 2;
+  };
+  type Edge = { a: Pt; b: Pt; used: boolean };
+  const out = new Map<string, Edge[]>();
+  p.forEach((r0, k) => {
+    const open = r0.slice(0, dist(r0[0], r0[r0.length - 1]) <= 0 ? -1 : undefined);
+    const ccw = signed(r0) > 0;
+    const r = (k === 0) === ccw ? open : open.slice().reverse();
+    r.forEach((v, i) => {
+      const e = { a: v, b: r[(i + 1) % r.length], used: false };
+      const key = vkey(v);
+      (out.get(key) ?? out.set(key, []).get(key)!).push(e);
+    });
+  });
+  const rings: Ring[] = [];
+  for (const list of out.values())
+    for (const start of list) {
+      if (start.used) continue;
+      const ring: Ring = [start.a];
+      let e = start;
+      start.used = true;
+      for (let guard = 0; ; guard++) {
+        if (guard > 1_000_000) return null;
+        ring.push(e.b);
+        const back = Math.atan2(e.a[1] - e.b[1], e.a[0] - e.b[0]);
+        let next: Edge | null = null;
+        let best = Infinity;
+        for (const c of out.get(vkey(e.b)) ?? []) {
+          if (c.used && c !== start) continue;
+          let d = back - Math.atan2(c.b[1] - c.a[1], c.b[0] - c.a[0]);
+          while (d <= 0) d += 2 * Math.PI;
+          while (d > 2 * Math.PI) d -= 2 * Math.PI;
+          if (d < best) {
+            best = d;
+            next = c;
+          }
+        }
+        if (!next) return null;
+        if (next === start) break;
+        next.used = true;
+        e = next;
+      }
+      if (ring.length >= 4) rings.push(ring);
+    }
+  const shells = rings.filter((r) => signed(r) > 0).map((r) => [r] as Ring[]);
+  const holes = rings.filter((r) => signed(r) < 0);
+  if (!shells.length) return null;
+  for (const h of holes) {
+    const mid: Pt = [(h[0][0] + h[1][0]) / 2, (h[0][1] + h[1][1]) / 2];
+    const host = shells.filter((s) => pointInRing(mid, s[0])).sort((x, y) => signed(x[0]) - signed(y[0]))[0];
+    if (!host) return null;
+    host.push(h);
+  }
+  return shells;
+}
+
+/** Vertices used by two features or more (the nodes of their shared boundaries). */
+function sharedVertices(features: GisFeature[]): Set<string> {
+  const first = new Map<string, number>();
+  const out = new Set<string>();
+  features.forEach((f, i) => {
+    for (const p of geomOf(f)) for (const r of p) for (const v of r) {
+      const k = vkey(v);
+      const o = first.get(k);
+      if (o === undefined) first.set(k, i);
+      else if (o !== i) out.add(k);
+    }
+  });
+  return out;
+}
+
+/**
  * The vertices that can go: an interior vertex next to an edge under 1 cm, or under 5 cm when it lies within 5 mm of
  * the line between its neighbours — and only where every feature using it has the same two neighbours (the shared
  * boundary of two areas loses the same vertex on both sides; a junction or another line's end stays). Of two
@@ -806,6 +975,120 @@ function dropJags(features: GisFeature[], kind: 'A' | 'L'): { features: GisFeatu
   return { features: fs, removed };
 }
 
+/**
+ * The areas of a class integrated (ArcGIS "Integrate"): vertices within `tol` of each other made one — greedily, the first
+ * met stays, so the vertices kept are more than `tol` apart and none moves further than `tol` — and every vertex lying
+ * within `tol` of another ring's edge put into that edge. Two parcels sharing a boundary then share its vertices: rounded
+ * to the storage grid they move alike (a vertex of one lying on the other's edge, rounded alone, leaves an overlap or a
+ * gap of 0,1 m² along a long edge — hosoquyhoach.gis.vn "Chồng lấn vùng"), and no edge is left under `tol`
+ * ("Đỉnh trùng liên tiếp" < 1 cm, "Cạnh gãy quá ngắn" 1–5 cm). Returns how many vertices moved or were put in.
+ */
+function integrateAreas(features: GisFeature[], tol: number): { features: GisFeature[]; changed: number } {
+  const geoms = features.map(geomOf);
+  const cell = tol * 2;
+  const cells = new Map<string, Pt[]>();
+  const ck = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  const rep = new Map<string, Pt>();
+  const exact = (p: Pt) => `${p[0]},${p[1]}`;
+  let changed = 0;
+  // 1. one vertex for every cluster
+  for (const m of geoms)
+    for (const p of m)
+      for (const r of p)
+        for (let i = 0; i < r.length - 1; i++) {
+          const v = r[i];
+          const k = exact(v);
+          if (rep.has(k)) continue;
+          let best: Pt | null = null;
+          let bd = Infinity;
+          const cx = Math.floor(v[0] / cell);
+          const cy = Math.floor(v[1] / cell);
+          for (let dx = -1; dx <= 1; dx++)
+            for (let dy = -1; dy <= 1; dy++)
+              for (const q of cells.get(`${cx + dx},${cy + dy}`) ?? []) {
+                const d = dist(q, v);
+                if (d <= tol && d < bd) {
+                  bd = d;
+                  best = q;
+                }
+              }
+          if (best) {
+            rep.set(k, best);
+            continue;
+          }
+          rep.set(k, v);
+          const key = ck(v[0], v[1]);
+          (cells.get(key) ?? cells.set(key, []).get(key)!).push(v);
+        }
+  const touched = new Set<number>();
+  const snapRing = (r: Ring, owner: number): Ring => {
+    const out: Ring = [];
+    for (let i = 0; i < r.length - 1; i++) {
+      const q = rep.get(exact(r[i])) ?? r[i];
+      if (q !== r[i] && dist(q, r[i]) > 0) {
+        changed++;
+        touched.add(owner);
+      }
+      if (!out.length || out[out.length - 1] !== q) out.push(q);
+    }
+    while (out.length > 1 && out[0] === out[out.length - 1]) out.pop();
+    return out.length >= 3 ? [...out, out[0]] : [];
+  };
+  let snapped = geoms.map((m, owner) => m.map((p) => p.map((r) => snapRing(r, owner)).filter((r) => r.length)).filter((p) => p.length && p[0].length));
+  // 2. vertices lying on another ring's edge put into it
+  const rings = snapped.flatMap((m, owner) => m.flatMap((p, part) => p.map((r, ri) => ({ r, owner, id: `${owner}:${part}:${ri}` }))));
+  const all = rings.map((x) => x.r);
+  if (all.length) {
+    const index = new SegIndex(cellFor(linesBox(all), all.reduce((t, l) => t + l.length, 0) / 4));
+    rings.forEach((x, ri) => x.r.forEach((p, k) => k && index.add({ a: x.r[k - 1], b: p, owner: ri, part: 0, k })));
+    const insert = new Map<number, Map<number, { t: number; v: Pt }[]>>();
+    const seen = new Set<Pt>();
+    rings.forEach((x, ri) =>
+      x.r.forEach((v) => {
+        if (seen.has(v)) return;
+        seen.add(v);
+        for (const s of index.near([v[0], v[1], v[0], v[1]], tol)) {
+          if (s.owner === ri || s.a === v || s.b === v) continue;
+          const t = toSegment(v, s.a, s.b);
+          if (t.d > tol || t.t <= 0 || t.t >= 1) continue;
+          const byRing = insert.get(s.owner) ?? insert.set(s.owner, new Map()).get(s.owner)!;
+          const list = byRing.get(s.k) ?? byRing.set(s.k, []).get(s.k)!;
+          if (!list.some((y) => y.v === v)) list.push({ t: t.t, v });
+        }
+      }),
+    );
+    if (insert.size) {
+      const fixed = new Map<string, Ring>();
+      insert.forEach((byEdge, ri) => {
+        const r = rings[ri].r;
+        const out: Ring = [r[0]];
+        for (let k = 1; k < r.length; k++) {
+          for (const y of (byEdge.get(k) ?? []).sort((a, b) => a.t - b.t)) {
+            if (out[out.length - 1] !== y.v) out.push(y.v);
+            changed++;
+          }
+          out.push(r[k]);
+        }
+        fixed.set(rings[ri].id, out);
+        touched.add(rings[ri].owner);
+      });
+      snapped = snapped.map((m, owner) => m.map((p, part) => p.map((r, ri) => fixed.get(`${owner}:${part}:${ri}`) ?? r)));
+    }
+  }
+  if (!changed) return { features, changed: 0 };
+  return {
+    changed,
+    features: features.map((f, i) => {
+      if (!touched.has(i)) return f;
+      const m = snapped[i];
+      // Copies of the shared points: later steps change coordinates of their own.
+      const copy = m.map((p) => p.map((r) => r.map((q) => q.slice())));
+      const v = valid(copy);
+      return { ...f, geometry: { type: 'MultiPolygon' as const, coordinates: v ?? copy } };
+    }),
+  };
+}
+
 // ---------------------------------------------------------------- lines
 
 /** Intervals [t0, t1] of segment a→b that lie on segment c→d (same way, within LINE_TOL). */
@@ -899,6 +1182,9 @@ function dedupeLines(features: GisFeature[]): { features: GisFeature[]; trimmed:
 function snapEnds(features: GisFeature[], area: Area | null = null, tol = SNAP_M): { features: GisFeature[]; snapped: number; cutBack: number } {
   // Ends are not moved out of the planning area (the next clip would take them back: the steps would undo each other).
   const keeps = (p: Pt) => !area || area.keeps(p);
+  // A network (roads, pipes, cables) must be connected: where moving an end is refused (it would swing or fold a line) the
+  // end is extended to the line met instead (hosoquyhoach.gis.vn "Hở mạng hạ tầng").
+  const network = tol > SNAP_M;
   const lines = features.map((f) => linesOf(f).map((l) => l.map((p) => p.slice())));
   const all = lines.flat();
   if (!all.length) return { features, snapped: 0, cutBack: 0 };
@@ -927,7 +1213,7 @@ function snapEnds(features: GisFeature[], area: Area | null = null, tol = SNAP_M
         // Overshoot: the last metre of the line crosses another line → cut back to the crossing.
         let walked = 0;
         let cutAt: { k: number; p: Pt } | null = null;
-        for (let j = 0; long && j < l.length - 1 && walked < tol && !cutAt; j++) {
+        for (let j = 0; j < l.length - 1 && walked < tol && !cutAt; j++) {
           const a = atStart ? l[j] : l[l.length - 1 - j];
           const b = atStart ? l[j + 1] : l[l.length - 2 - j];
           let best: number | null = null;
@@ -942,7 +1228,8 @@ function snapEnds(features: GisFeature[], area: Area | null = null, tol = SNAP_M
             for (const t of ts) {
               // A crossing at the end itself is the end lying on the line (its own body, for a loop): nothing to cut.
               const at = walked + (t ?? 0) * dist(a, b);
-              if (t != null && at > ON_LINE_M && at <= tol && (best == null || t < best)) best = t;
+              // (a short line only by a small part of it: the 2 m bars of a "+" cross at their middle)
+              if (t != null && at > ON_LINE_M && at <= tol && (long || (network && at <= SHORT_CUT * lineLength(l))) && (best == null || t < best)) best = t;
             }
           }
           if (best != null) {
@@ -970,7 +1257,11 @@ function snapEnds(features: GisFeature[], area: Area | null = null, tol = SNAP_M
         if (!long && near.d > 0.2 * lineLength(l) && lineLength(lines[near.s.owner][near.s.part]) < LONG_LINE_M) continue;
         // Nor by more than half its length: a short line lying all of it within reach of another (a 1 m tick 1,5 m off a
         // road) would be folded onto it from both ends.
-        if (near.d > 0.5 * lineLength(l)) continue;
+        let stubOnly = false;
+        if (near.d > 0.5 * lineLength(l)) {
+          if (!network) continue;
+          stubOnly = true;
+        }
         // The last metre already crossing another line is an overshoot (left as it is when the line is too short to
         // cut), not an end stopping short: a line ending at the centre of a small circle is a symbol, not a dangle.
         {
@@ -1023,9 +1314,26 @@ function snapEnds(features: GisFeature[], area: Area | null = null, tol = SNAP_M
           const vx = near.s.b[0] - near.s.a[0];
           const vy = near.s.b[1] - near.s.a[1];
           const sin = Math.abs(ux * vy - uy * vx) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1);
-          if (sin < 0.17) continue;
+          if (sin < 0.17) {
+            // (a network end running alongside a pipe/cable it should join, 0,5–1 m off: extended to it by a stub)
+            if (!network) continue;
+            stubOnly = true;
+          }
         }
         if (dist(prev, target) < XY_TOLERANCE) continue;
+        // The free end of a line running alongside (two parallel roads 0,6 m apart, ending level): not an end stopping
+        // short of it — joined end to end by joinSideBySide when they meet head on, otherwise two lines.
+        {
+          const o = lines[near.s.owner][near.s.part];
+          const k = dist(o[0], target) <= ON_LINE_M ? 1 : dist(o[o.length - 1], target) <= ON_LINE_M ? o.length - 2 : -1;
+          if (k >= 0) {
+            const q = k === 1 ? o[0] : o[o.length - 1];
+            const ux = e[0] - prev[0], uy = e[1] - prev[1];
+            const vx = q[0] - o[k][0], vy = q[1] - o[k][1];
+            // (same way: side by side; head on — collinear ends facing each other — they meet)
+            if (ux * vx + uy * vy > 0 && Math.abs(ux * vy - uy * vx) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1) < 0.17) continue;
+          }
+        }
         // A point back on the line's own last segment is a cut (the line already crosses there), not an end stopping
         // short: left to the overshoot rule, which does not cut short lines.
         if (toSegment(target, prev, e).d <= ON_LINE_M) continue;
@@ -1037,9 +1345,17 @@ function snapEnds(features: GisFeature[], area: Area | null = null, tol = SNAP_M
           const v = s.k === 1 ? o[0] : s.k === o.length - 1 ? o[o.length - 1] : null;
           return !!v && dist(v, e) > ON_LINE_M && toSegment(v, prev, e).d <= ON_LINE_M;
         });
-        if (carries) continue;
         // Moved in place: the index sees the new position, so the end of the line met, looked at later, finds itself on
         // this one instead of jumping back to where this end was (two ends 0,5 m apart would trade places).
+        // When another line ends on the last segment (a T, this line running on past it), moving the end would swing that
+        // segment off the other line's end — pulled back on the next run, and so on: the line is extended instead (a
+        // short stub from its end to the line met, the "Extend" of ArcGIS/QGIS).
+        if (carries || stubOnly) {
+          if (atStart) l.unshift(target.slice());
+          else l.push(target.slice());
+          snapped++;
+          continue;
+        }
         const moved = atStart ? l[0] : l[l.length - 1];
         moved[0] = target[0];
         moved[1] = target[1];
@@ -1167,8 +1483,11 @@ function lineCrossings(features: GisFeature[]): Map<number, { part: number; k: n
           const t = crossing(a, b, s.a, s.b);
           if (t == null) continue;
           const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-          // At a vertex of either line (within 1 cm) it is a node already, or a T.
-          if ([a, b, s.a, s.b].some((v) => dist(v, p) <= ON_LINE_M)) continue;
+          // At a vertex of this line (within 1 cm) it is a node of it already; at an end of the other a T (the other
+          // line stops there). Through an inner vertex of the other line it is a crossing still to split on this one
+          // (hosoquyhoach.gis.vn "Tim đường chưa cắt nút": Bình Phú 13 × 54).
+          const o = lines[s.owner][s.part];
+          if ([a, b, o[0], o[o.length - 1]].some((v) => dist(v, p) <= ON_LINE_M)) continue;
           (out.get(owner) ?? out.set(owner, []).get(owner)!).push({ part, k, t, p });
         }
       }
@@ -1238,10 +1557,17 @@ export interface TopologyStats {
   partsSplit: number;
   /** Vertices < 1 cm apart / jags of 1–5 cm removed. */
   jags: number;
+  /** Land-use parcels cut where they lay on a road surface (and those wholly under one, dropped). */
+  landRoadCut: number;
+  landRoadDropped: number;
 }
 
 const BOUNDARY_CLASSES = /^RanhGioiQuyHoach_/;
 const LAND_USE_CLASS = /^ChucNangSuDungDat_A$/i;
+/** The road surfaces: land use is cut where it lies on them. */
+const ROAD_AREA_CLASS = /^MangLuoiGiaoThong\w*_A$/i;
+/** Land over a road surface by more than this is a "Lô đất đè giao thông". */
+const ROAD_OVERLAP_M2 = 1;
 /** Classes whose features are administrative regions or their limits: the boundary may well be one of them. */
 const TERRITORY_CLASSES = /diaphan|hanhchinh|diagioi|ranhgioi/i;
 
@@ -1266,11 +1592,13 @@ export function planningArea(classes: readonly TopologyClass[], boundary: Vec2[]
 
 /** Makes the classes right as written above (in place); returns what was done. `area0` (if given) is the planning area. */
 export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, area0?: Multi | null): TopologyStats {
-  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0 };
+  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0 };
   // `area0`: the planning area as a whole (parts, holes) — the one the check after writing measures with.
   const ranh = area0 !== undefined ? area0 : planningArea(classes, boundary);
   const area = ranh ? new Area(ranh) : null;
-  for (const c of classes) {
+  // The road surfaces first: the land use is cut by them as they are written.
+  const order = classes.slice().sort((a, b) => Number(ROAD_AREA_CLASS.test(b.cls)) - Number(ROAD_AREA_CLASS.test(a.cls)));
+  for (const c of order) {
     const isRanh = BOUNDARY_CLASSES.test(c.cls);
     if (c.geom === 'A') {
       let fs: GisFeature[] = [];
@@ -1302,6 +1630,15 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         }
         if (m.length) fs.push(m === geomOf(f) ? f : { ...f, geometry: { type: 'MultiPolygon', coordinates: m } });
       }
+      // Land use off the road surfaces; the holes left there are no gaps to fill.
+      const roads = LAND_USE_CLASS.test(c.cls) ? classes.filter((x) => ROAD_AREA_CLASS.test(x.cls)).flatMap((x) => x.features.filter((f) => f.geometry.type === 'MultiPolygon').map(geomOf)) : [];
+      if (roads.length) {
+        const r = cutByRoads(fs, roads);
+        fs = r.features;
+        st.landRoadCut += r.cut;
+        st.landRoadDropped += r.dropped;
+        st.failed += r.failed;
+      }
       // Until nothing changes (a filled gap can overlap a neighbour a little): the check after writing measures with the
       // same rules and must find nothing left.
       for (let round = 0; round < 3 && !isRanh; round++) {
@@ -1315,7 +1652,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
           changed += r.cut + r.dropped;
         }
         if (fs.length && fs.length <= MAX_UNION) {
-          const r = fillGaps(fs);
+          const r = fillGaps(fs, roads);
           fs = r.features;
           st.gaps += r.filled;
           changed += r.filled;
@@ -1323,7 +1660,9 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         }
         if (!changed) break;
       }
-      const onGridAll = (list: GisFeature[]) => list.map((f) => ({ ...f, geometry: { type: 'MultiPolygon' as const, coordinates: validOnGrid(geomOf(f)) } }));
+      // The vertices shared by two features (after integrateAreas: their boundaries' nodes) are kept by both.
+      let nodes = new Set<string>();
+      const onGridAll = (list: GisFeature[]) => list.map((f) => ({ ...f, geometry: { type: 'MultiPolygon' as const, coordinates: validOnGrid(geomOf(f), nodes) } }));
       // Slivers, parts, jags, the grid, gaps: each can leave work for another (a merged sliver joins two parts, the grid
       // closes a crack into a gap, a filled gap is a sliver) — until nothing changes, ≤ 4 rounds.
       for (let round = 0; round < 4; round++) {
@@ -1340,10 +1679,33 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
             changed += ex.split;
           }
         }
+        const ig = integrateAreas(fs, SHORT_EDGE_M + JAG_MARGIN_M);
+        st.jags += ig.changed;
+        changed += ig.changed;
+        const moved = new Set<number>();
+        ig.features.forEach((f, k) => f !== fs[k] && moved.add(k));
+        // A vertex moved up to 5 cm can step over the planning boundary (Long Hiệp: 1 parcel by > 1 m²): clipped again.
+        if (area && !isRanh)
+          for (const k of moved) {
+            const m = geomOf(ig.features[k]);
+            if (polygonInside(m, area)) continue;
+            const r = attempt('intersection', m, [area.multi]);
+            if (r) ig.features[k] = { ...ig.features[k], geometry: { type: 'MultiPolygon', coordinates: withoutSlivers(cleanMulti(r)) } };
+          }
+        if (ig.changed && !isRanh && ig.features.length > 1 && ig.features.length <= MAX_CUT) {
+          // Vertices moved up to 5 cm can make two parcels overlap a little: cut again, the moved ones only.
+          const r = cutOverlaps(ig.features, moved);
+          fs = r.features;
+          st.overlapsCut += r.cut;
+          st.failed += r.failed;
+          changed += r.cut + r.dropped;
+        } else fs = ig.features;
+        fs = fs.filter((f) => geomOf(f).length);
         const j = dropJags(fs, 'A');
         fs = j.features;
         st.jags += j.removed;
         changed += j.removed;
+        nodes = sharedVertices(fs);
         if (round === 0 || changed) {
           fs = onGridAll(fs).filter((f) => geomOf(f).length);
           // The grid can split a ring touching itself into parts: another round explodes them.
@@ -1351,7 +1713,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         }
         // On the grid a hairline crack can close and leave a gap that was open to the outside before.
         if (!isRanh && fs.length && fs.length <= MAX_UNION) {
-          const r = fillGaps(fs);
+          const r = fillGaps(fs, roads);
           if (r.filled) {
             st.gaps += r.filled;
             changed += r.filled;
@@ -1359,6 +1721,27 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
           }
         }
         if (!changed) break;
+      }
+      // The last round's integrate/clip can leave a sliver piece or a second part (Long Hiệp HienTrang: a 0,5 m² sliver
+      // off a canal): taken by the neighbour / split off once more, without moving any vertex again.
+      if (!isRanh) {
+        let tail = fs;
+        const split = () => {
+          if (TERRITORY_CLASSES.test(c.cls)) return;
+          const ex = explodeParts(tail);
+          st.partsSplit += ex.split;
+          tail = ex.features;
+        };
+        tail = separateIslands(tail).features;
+        split();
+        const sv = absorbSlivers(tail);
+        st.slivers += sv.merged + sv.dropped;
+        tail = sv.features;
+        split();
+        if (tail !== fs) {
+          const kept = new Set(fs);
+          fs = tail.map((f) => (kept.has(f) ? f : onGridAll([f])[0])).filter((f) => geomOf(f).length);
+        }
       }
       c.features = fs;
     } else if (c.geom === 'L') {
@@ -1441,7 +1824,9 @@ export function topologyNotes(s: TopologyStats): string[] {
   if (s.crossingsSplit) n.push(`Tách nút giao: tim đường cắt nhau được chia tại điểm giao (+${s.crossingsSplit} đoạn)`);
   if (s.slivers) n.push(`Gộp ${s.slivers} vùng mảnh / mảnh vụn < 0,5 m² vào lô liền kề`);
   if (s.partsSplit) n.push(`Tách đa giác nhiều mảnh: +${s.partsSplit} đối tượng (mỗi mảnh rời một đối tượng)`);
-  if (s.jags) n.push(`Bỏ ${s.jags} đỉnh trùng (< 1 cm) / răng cưa (cạnh 1–5 cm)`);
+  if (s.jags) n.push(`Gộp / bỏ ${s.jags} đỉnh trùng (< 1 cm) / cạnh ngắn (1–5 cm), chèn đỉnh chung vào biên lô liền kề`);
+  if (s.landRoadCut || s.landRoadDropped)
+    n.push(`Khoét ${s.landRoadCut} lô đất đè lên vùng mặt đường (MangLuoiGiaoThongDuongBo_A)${s.landRoadDropped ? `, bỏ ${s.landRoadDropped} lô nằm trọn dưới mặt đường` : ''}`);
   return n;
 }
 
@@ -1469,6 +1854,9 @@ export interface TopologyAudit {
   multipart: number;
   /** Vertices < 1 cm apart / jags of 1–5 cm. */
   jags: number;
+  /** Land use only: parcels lying on the road surfaces (MangLuoiGiaoThong*_A) by more than 1 m² (hosoquyhoach.gis.vn
+   *  "Lô đất đè giao thông", an error there). */
+  landOverRoad?: number;
   /** Land use (ChucNangSuDungDat_A) only: the part of the planning area no polygon covers, m². Not a topology fault the
    *  fix can mend (the drawing leaves land unhatched: roads, water) — reported, not counted as left to fix. */
   uncoveredM2?: number;
@@ -1479,6 +1867,9 @@ export interface TopologyAudit {
 }
 
 const OVERLAP_M2 = 1;
+/** Overlaps the check after writing reports: hosoquyhoach.gis.vn lists same-class overlaps from ~0,1 m² (the fix leaves
+ *  none above the storage grid's rounding, ~0,01 m²). */
+const AUDIT_OVERLAP_M2 = 0.05;
 
 /** Pairs of areas overlapping by more than 1 m² (only looked for when the class' areas add up to more than its union). */
 /**
@@ -1519,7 +1910,7 @@ function overlapPairs(fs: GisFeature[]): { pairs: number; m2: number } {
       if (!boxesMeet(o.box, it.box) || !mayOverlap(it, o)) continue;
       const r = attempt('intersection', it.m, [o.m]);
       const a = r ? multiArea(r) : 0;
-      if (a > OVERLAP_M2) {
+      if (a > AUDIT_OVERLAP_M2) {
         pairs++;
         m2 += a;
       }
@@ -1539,6 +1930,7 @@ function overlapPairs(fs: GisFeature[]): { pairs: number; m2: number } {
 export function auditTopology(classes: readonly TopologyClass[], boundary: Multi | null = null, onClass?: (cls: string, ms: number) => void): TopologyAudit[] {
   const ranh = boundary ?? planningArea(classes, null);
   const area = ranh ? new Area(ranh) : null;
+  const roads = classes.filter((x) => ROAD_AREA_CLASS.test(x.cls)).flatMap((x) => x.features.filter((f) => f.geometry.type === 'MultiPolygon').map(geomOf));
   const out: TopologyAudit[] = [];
   for (const c of classes) {
     if (!c.features.length) continue;
@@ -1560,13 +1952,13 @@ export function auditTopology(classes: readonly TopologyClass[], boundary: Multi
         const whole = union(fs.map(geomOf));
         const excess = whole ? fs.reduce((t, f) => t + multiArea(geomOf(f)), 0) - multiArea(whole) : Infinity;
         // (when the union cannot be computed the overlaps are still looked for pair by pair; only the gaps go unchecked)
-        if (excess > OVERLAP_M2 && fs.length <= MAX_CUT) {
+        if (excess > AUDIT_OVERLAP_M2 && fs.length <= MAX_CUT) {
           const p = overlapPairs(fs);
           a.overlaps = p.pairs;
           a.overlapM2 = p.m2;
         }
         if (!whole) a.failed = true;
-        else a.gaps = whole.flatMap((p) => p.slice(1)).filter((h) => realGap(h) && isGap(h)).length;
+        else a.gaps = whole.flatMap((p) => p.slice(1)).filter((h) => realGap(h) && isGap(h) && !(LAND_USE_CLASS.test(c.cls) && underRoad(h, roads))).length;
         if (whole && ranh && LAND_USE_CLASS.test(c.cls)) {
           const u = multiArea(ranh) - multiArea(whole);
           if (u > GAP_MAX_M2) a.uncoveredM2 = u;
@@ -1574,6 +1966,10 @@ export function auditTopology(classes: readonly TopologyClass[], boundary: Multi
       }
       if (!isRanh) {
         a.slivers = sliverTargets(fs).filter((t) => t.to >= 0 || polyArea(geomOf(fs[t.owner])[t.part]) < TINY_M2).length;
+        if (LAND_USE_CLASS.test(c.cls) && roads.length) {
+          const r = cutByRoads(fs, roads);
+          a.landOverRoad = r.cut + r.dropped;
+        }
         if (!TERRITORY_CLASSES.test(c.cls)) a.multipart = fs.filter((f) => geomOf(f).length > 1).length;
       }
       a.jags = removableVertices(fs.flatMap((f) => geomOf(f).flatMap((p) => p.map((r) => ({ pts: r, closed: true }))))).size;
@@ -1610,15 +2006,16 @@ const n = (v: number) => v.toLocaleString('vi-VN');
 /** One note per geodatabase for the check after writing. */
 /** Something the fix (or the normalisation, for dienTich) mends is left; the uncovered land is reported apart. */
 export const fixable = (a: TopologyAudit) =>
-  !!(a.overlaps || a.gaps || a.outside || a.duplicateLines || a.shortEnds || a.crossings || a.slivers || a.multipart || a.jags || a.areaMismatch || a.failed);
+  !!(a.overlaps || a.gaps || a.outside || a.duplicateLines || a.shortEnds || a.crossings || a.slivers || a.multipart || a.jags || a.landOverRoad || a.areaMismatch || a.failed);
 
 export function auditNote(db: string, all: TopologyAudit[]): string {
   const found = all.filter(fixable);
-  if (!found.length) return `${db}: kiểm topology sau khi ghi — không còn vùng chồng nhau, khe hở nhỏ, vùng mảnh, đa giác nhiều mảnh, đối tượng ra ngoài ranh, đường trùng, đầu đường hụt/thừa, nút giao chưa tách, đỉnh trùng / răng cưa hay dienTich sai`;
+  if (!found.length) return `${db}: kiểm topology sau khi ghi — không còn vùng chồng nhau, khe hở nhỏ, vùng mảnh, đa giác nhiều mảnh, đối tượng ra ngoài ranh, đường trùng, đầu đường hụt/thừa, nút giao chưa tách, đỉnh trùng / răng cưa, lô đất đè mặt đường hay dienTich sai`;
   const parts = found.map((a) => {
     const what = [
       a.failed && 'không kiểm được khe hở (phép hợp vùng không tính được)',
-      a.overlaps && `${n(a.overlaps)} cặp vùng chồng nhau (${n(Math.round(a.overlapM2))} m²)`,
+      a.overlaps && `${n(a.overlaps)} cặp vùng chồng nhau (${n(Math.round(a.overlapM2 * 100) / 100)} m²)`,
+      a.landOverRoad && `${n(a.landOverRoad)} lô đất đè lên mặt đường`,
       a.gaps && `${n(a.gaps)} khe hở nhỏ`,
       a.outside && `${n(a.outside)} đối tượng ra ngoài ranh`,
       a.duplicateLines && `${n(a.duplicateLines)} đường trùng nhau`,

@@ -103,11 +103,12 @@ const nf = (n: number) => n.toLocaleString('vi-VN');
 /** The findings of one class as issues of the report (warnings: the shapes are drawn, but not clean). */
 export function topologyIssues(a: TopologyAudit): Issue[] {
   const hint =
-    'Topology như ArcGIS/QGIS và hosoquyhoach.gis.vn kiểm tra: vùng cùng lớp không chồng nhau, không khe hở nhỏ (< 50 m² hoặc hẹp < 2 m), không vùng mảnh (rộng < 1 m) / mảnh vụn < 0,5 m², mỗi đối tượng một đa giác, đối tượng nằm trong ranh quy hoạch, đường cùng loại không trùng, đầu đường không hụt/thừa ≤ 1 m (lưới hạ tầng ≤ 2 m), tim đường cắt nhau phải tách nút, không đỉnh trùng < 1 cm / răng cưa 1–5 cm, dienTich khớp diện tích hình học. Nút "Chuẩn hóa TT16" tự sửa.';
+    'Topology như ArcGIS/QGIS và hosoquyhoach.gis.vn kiểm tra: vùng cùng lớp không chồng nhau (từ 0,05 m²), lô đất không đè lên vùng mặt đường, không khe hở nhỏ (< 50 m² hoặc hẹp < 2 m), không vùng mảnh (rộng < 1 m) / mảnh vụn < 0,5 m², mỗi đối tượng một đa giác, đối tượng nằm trong ranh quy hoạch, đường cùng loại không trùng, đầu đường không hụt/thừa ≤ 1 m (lưới hạ tầng ≤ 2 m), tim đường cắt nhau phải tách nút, không đỉnh trùng < 1 cm / răng cưa 1–5 cm, dienTich khớp diện tích hình học. Nút "Chuẩn hóa TT16" tự sửa.';
   const w = (t: string): Issue => ({ level: 'warn', text: t, hint });
   return [
     a.areaMismatch ? { level: 'error' as const, text: `Topology: ${nf(a.areaMismatch)} vùng có dienTich khác diện tích hình học`, hint } : null,
-    a.overlaps ? w(`Topology: ${nf(a.overlaps)} cặp vùng chồng nhau (${nf(Math.round(a.overlapM2))} m²)`) : null,
+    a.landOverRoad ? { level: 'error' as const, text: `Topology: ${nf(a.landOverRoad)} lô đất đè lên mặt đường (MangLuoiGiaoThong…_A)`, hint } : null,
+    a.overlaps ? w(`Topology: ${nf(a.overlaps)} cặp vùng chồng nhau (${nf(Math.round(a.overlapM2 * 100) / 100)} m²)`) : null,
     a.gaps ? w(`Topology: ${nf(a.gaps)} khe hở nhỏ giữa các vùng`) : null,
     a.slivers ? w(`Topology: ${nf(a.slivers)} vùng mảnh / mảnh vụn < 0,5 m²`) : null,
     a.multipart ? w(`Topology: ${nf(a.multipart)} đa giác nhiều mảnh`) : null,

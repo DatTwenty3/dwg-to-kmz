@@ -341,4 +341,79 @@ describe('topology of the written features', () => {
     fixTopology([c], null);
     expect(lines(c.features[0])[0]).toHaveLength(3);
   });
+
+  // hosoquyhoach.gis.vn rules met by Bình Phú (12/2026)
+  it('a parcel meeting two neighbours at a T gets the junction as a vertex: no sliver of overlap once rounded', () => {
+    // A's right edge has no vertex where B and C meet (10,0003; 5): rounded on writing, A and B overlap by a hair.
+    const c = A([area('Đất ở', box(0, 0, 10, 10)), area('Đất lúa', box(10.0003, 0, 20, 5.0002)), area('Đất lúa', box(10.0003, 5.0002, 20, 10))]);
+    fixTopology([c], null);
+    const a = polys(c.features.find((f) => f.phanLoai === 'Đất ở')!)[0][0];
+    expect(a.some((p) => Math.abs(p[0] - 10) < 0.001 && Math.abs(p[1] - 5) < 0.001)).toBe(true);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
+  });
+
+  it('a pipe stopping 2,4 cm short, with a branch ending on its last stretch, is extended (not swung off the branch)', () => {
+    const W = (features: GisFeature[]): TopologyClass => ({ cls: 'MangLuoiCapNuoc_L', geom: 'L', features });
+    const c = W([line('Ống', [0, 0], [100, 0]), line('Ống', [90, 30], [90, 0]), line('Ống', [100.024, -50], [100.024, 50])]);
+    fixTopology([c], BIG);
+    const a = lines(c.features[0])[0];
+    expect(Math.abs(a.at(-1)![0] - 100.024)).toBeLessThan(0.002);
+    expect(lines(c.features[1])[0].at(-1)).toEqual([90, 0]);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
+  });
+
+  it('a short pipe running 0,3 m past the main is cut back; the same stroke of a non-network is left', () => {
+    const W = (features: GisFeature[]): TopologyClass => ({ cls: 'MangLuoiCapNuoc_L', geom: 'L', features });
+    const c = W([line('Ống', [0, 0], [100, 0]), line('Ống', [50, 5], [50, -0.3])]);
+    fixTopology([c], BIG);
+    expect(lines(c.features[1])[0].at(-1)![1]).toBeCloseTo(0, 6);
+    const d = L([line('Bờ', [0, 0], [100, 0]), line('Bờ', [50, 5], [50, -0.3])]);
+    fixTopology([d], BIG);
+    expect(lines(d.features[1])[0].at(-1)![1]).toBeCloseTo(-0.3, 6);
+  });
+
+  it('a road crossing another at an inner vertex of that other road is split there', () => {
+    const c = N([line('Tim đường', [0, 0], [100, 0]), line('Tim đường', [50, -50], [50, 0], [55, 50])]);
+    fixTopology([c], null);
+    // the first road is split at the vertex; the second, passing through its own vertex, is met there by two ends
+    expect(c.features).toHaveLength(3);
+    expect(c.features.filter((f) => lines(f)[0].some((p) => p[0] === 50 && p[1] === 0))).toHaveLength(3);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
+  });
+
+  it('a parcel lying on the road surface is cut along it; the road is not filled back as a gap', () => {
+    const ranh: Vec2[] = [[-100, -100], [200, -100], [200, 200], [-100, 200]];
+    const road: TopologyClass = { cls: 'MangLuoiGiaoThongDuongBo_A', geom: 'A', features: [area('Mặt đường', box(40, -10, 60, 110))] };
+    const land = A([area('Đất ở', box(0, 0, 100, 100))]);
+    const R = [[[...ranh.map((p) => [...p]), [...ranh[0]]]]];
+    expect(auditTopology([road, land], R).find((x) => x.cls === land.cls)?.landOverRoad).toBe(1);
+    const s = fixTopology([road, land], ranh);
+    expect(s.landRoadCut).toBe(1);
+    expect(land.features).toHaveLength(2); // the two sides, one feature each
+    expect(land.features.reduce((t, f) => t + multiArea(polys(f)), 0)).toBeCloseTo(8000, 2);
+    expect(auditTopology([road, land], R).filter(fixable)).toEqual([]);
+  });
+
+  it('a pipe ending 0,49 m beside another it runs along is joined to it by a stub (Bình Phú QuyHoach cấp nước 27/9)', () => {
+    const W = (features: GisFeature[]): TopologyClass => ({ cls: 'MangLuoiCapNuoc_L', geom: 'L', features });
+    const c = W([line('Ống', [0, 0], [0, 100]), line('Ống', [0.49, 3.4], [2, -300])]);
+    fixTopology([c], BIG);
+    const e = lines(c.features[1])[0][0];
+    expect(Math.abs(e[0])).toBeLessThan(0.01);
+    expect(fixTopology([c], BIG).snapped).toBe(0);
+  });
+
+  it('two holes merged to touch at two vertices cut off a piece of the polygon: it becomes a feature of its own (Long Hiệp)', () => {
+    // L-shaped holes 3 mm apart at two corners: once their vertices are merged, the 11 × 11 m square between them is
+    // cut off from the rest — GEOS would split it into a second part on writing.
+    const h1 = [[30, 30], [30, 42], [31, 42], [31, 31], [42, 31], [42, 30], [30, 30]];
+    const h2 = [[42.003, 31], [42, 42], [31, 42.003], [31, 43], [43, 43], [43, 31], [42.003, 31]];
+    const c = A([area('Kênh', box(0, 0, 100, 100), h1, h2), area('Đất ở', h1), area('Đất ở', h2)]);
+    fixTopology([c], null);
+    expect(c.features.every((f) => polys(f).length === 1)).toBe(true);
+    // the canal, the two houses, and the square cut off (121 m², no sliver: kept as a feature of its own)
+    expect(c.features).toHaveLength(4);
+    expect(c.features.reduce((t, f) => t + multiArea(polys(f)), 0)).toBeCloseTo(10_000, 1);
+    expect(auditTopology([c]).filter(fixable)).toEqual([]);
+  });
 });

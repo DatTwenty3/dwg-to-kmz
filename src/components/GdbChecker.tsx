@@ -338,7 +338,26 @@ function Stat({ label, value, status, title }: { label: string; value: ReactNode
 }
 
 /** One compact line: the facts that matter for the whole geodatabase. */
-function SummaryBar({ rep, g }: { rep: SubmissionReport; g: GdbReport }) {
+interface TopoState {
+  busy: boolean;
+  /** Geodatabases measured (by name without .gdb). */
+  checked: string[];
+  error: string | null;
+}
+
+/** Topology of one geodatabase in a few words: measuring, clean, or how many findings. */
+function TopoStat({ g, topo }: { g: GdbReport; topo: TopoState }) {
+  const db = g.fileName.replace(/\.gdb$/i, '').toLowerCase();
+  const hint =
+    'Topology như ArcGIS/QGIS kiểm tra: vùng cùng lớp không chồng nhau, không khe hở nhỏ, đối tượng trong ranh quy hoạch, đường cùng loại không trùng, đầu đường không hụt/thừa ≤ 1 m. "Chuẩn hóa TT16" tự sửa.';
+  if (topo.busy) return <Stat label="Topology" value={<span className="text-zinc-500">đang kiểm…</span>} title={hint} />;
+  if (topo.error) return <Stat label="Topology" value="không kiểm được" status="warn" title={topo.error} />;
+  if (!topo.checked.some((c) => c.toLowerCase() === db)) return null;
+  const n = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].reduce((k, c) => k + c.issues.filter((i) => i.text.startsWith('Topology:') && i.level === 'warn').length, 0);
+  return <Stat label="Topology" value={n ? `${n} cảnh báo` : 'Đạt'} status={n ? 'warn' : 'ok'} title={hint} />;
+}
+
+function SummaryBar({ rep, g, topo }: { rep: SubmissionReport; g: GdbReport; topo: TopoState }) {
   const c = g.counts;
   const ma = rep.maHoSo[0]?.[0];
   const pMa = ma ? parseMaHoSo(ma) : null;
@@ -377,6 +396,7 @@ function SummaryBar({ rep, g }: { rep: SubmissionReport; g: GdbReport }) {
           status={rep.folder.projectFiles.length ? 'ok' : 'missing'}
         />
       )}
+      <TopoStat g={g} topo={topo} />
       {g.crs && (
         <span className={`flex min-w-0 basis-full items-center gap-1.5 ${CRS_TONE[g.crs.status]}`} title={[g.srNames.join(', '), g.crs.detail].filter(Boolean).join(' · ')}>
           <StatusIcon status={g.crs.status} size={13} />
@@ -561,6 +581,8 @@ export default function GdbChecker() {
   /** The geodatabases drawn on the map (WGS84), built by the worker after the report. */
   const [mapDoc, setMapDoc] = useState<CadDocument | null>(null);
   const [mapLoading, setMapLoading] = useState(false);
+  /** Topology of the uploaded files: measured after the report (null = not yet / failed). */
+  const [topo, setTopo] = useState<TopoState>({ busy: false, checked: [], error: null });
   const [mapError, setMapError] = useState<string | null>(null);
   /** Issue panel width (px) on wide screens; dragged by its left edge. */
   const [mapW, setMapW] = useState(400);
@@ -603,15 +625,23 @@ export default function GdbChecker() {
     setMapDoc(null);
     setMapError(null);
     setMapLoading(true);
+    setTopo({ busy: true, checked: [], error: null });
     w.onmessage = (ev: MessageEvent<GdbWorkerResponse>) => {
       const m = ev.data;
       if (m.type === 'progress') setProgress(m);
-      else if (m.type === 'map') {
+      else if (m.type === 'topology') {
+        setTopo({ busy: false, checked: m.checked, error: m.error ?? null });
+        // A new object: the report was changed in the worker, not here.
+        if (m.report) setRep(m.report);
+      } else if (m.type === 'map') {
         setMapLoading(false);
         setMapDoc(m.doc);
         setMapError(m.error ?? null);
       } else {
-        if (m.type === 'error' || !m.report.gdbs.length) setMapLoading(false);
+        if (m.type === 'error' || !m.report.gdbs.length) {
+          setMapLoading(false);
+          setTopo({ busy: false, checked: [], error: null });
+        }
         setBusy(false);
         if (m.type === 'error') setError(`Không đọc được dữ liệu: ${m.message}`);
         else if (!m.report.gdbs.length)
@@ -1087,7 +1117,7 @@ export default function GdbChecker() {
             <>
               {error && <div className="px-3 pt-2">{errorBox}</div>}
               <aside className="flex max-h-[45dvh] shrink-0 flex-col border-b border-zinc-200 bg-white">{tree}</aside>
-              {!sel.ds && !sel.cls && <SummaryBar rep={rep} g={g} />}
+              {!sel.ds && !sel.cls && <SummaryBar rep={rep} g={g} topo={topo} />}
               <div className="relative h-[60dvh] min-h-[240px] shrink-0">
                 <GdbMap doc={mapDoc} gdbName={g.fileName} focusClass={focusClass} loading={mapLoading} error={mapError} onSelectClass={onMapClass} />
               </div>
@@ -1173,7 +1203,7 @@ export default function GdbChecker() {
                     <IconX width={15} height={15} />
                   </button>
                 </div>
-                {!sel.ds && !sel.cls && <SummaryBar rep={rep} g={g} />}
+                {!sel.ds && !sel.cls && <SummaryBar rep={rep} g={g} topo={topo} />}
                 <div className="flex flex-wrap items-center gap-1 border-b border-zinc-100 px-3 py-1.5">{levelChips}</div>
                 <div className="ui-scroll min-h-0 flex-1 overflow-auto">{issueList}</div>
               </section>

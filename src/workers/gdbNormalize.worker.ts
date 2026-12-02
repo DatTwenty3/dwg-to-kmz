@@ -5,7 +5,8 @@
 import { collectGdbs, gdbEntriesFromZip, readCatalog, runCheck, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
 import { executePlan, planNormalization, type NormalizeOptions, type NormalizeSource } from '@/lib/gdb/normalize';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
-import { datasetKey, gdal, gdalFailure, gdbZipFile, nextPrefix, openAll, outputEntries, schemaFiles, zipEntries } from './gdalRuntime';
+import { fixSourceTopology } from '@/lib/gdb/topologyCheck';
+import { checkWrittenGeometry, datasetKey, gdal, gdalFailure, gdbZipFile, geojsonZipFile, nextPrefix, openAll, outputEntries, schemaFiles, zipEntries } from './gdalRuntime';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -44,12 +45,17 @@ async function normalize(req: NormalizeRequest) {
     zips.push(await gdbZipFile(`s${i}`, g.name, g.files));
     sources.push({ key: `s${i}`, name: g.name, database: req.databases[g.dir] ?? null, catalog: await readCatalog(g) });
   }
+  // Topology fixed with the export's rules before writing: the classes whose shapes change are read from GeoJSON.
+  post({ type: 'progress', stage: 'Rà soát và sửa topology', done: 0, total: 1 });
+  const topo = fixSourceTopology(sources);
+  for (const s of sources) s.topology = topo.overrides.get(s.key);
+  const topoFiles = await Promise.all(topo.layers.map((l) => geojsonZipFile(l.fileName, l.json)));
   const plan = planNormalization(sources, req.options);
 
   // 3. GDAL.
   post({ type: 'progress', stage: 'Tải thư viện GDAL (lần đầu khoảng 40 MB)', done: 0, total: 1 });
   const Gdal = await gdal();
-  const opened = await openAll(Gdal, [...zips, ...(await schemaFiles(plan.schemas))], ['vsizip']);
+  const opened = await openAll(Gdal, [...zips, ...topoFiles, ...(await schemaFiles(plan.schemas))], ['vsizip']);
   const datasets = new Map(opened.datasets.map((d) => [datasetKey(d.path), d]));
   const prefix = nextPrefix();
   try {
@@ -65,10 +71,12 @@ async function normalize(req: NormalizeRequest) {
   // 4. Collect /output/<prefix><CSDL>.gdb/* → HoSoGIS/<CSDL>.gdb/*, zip, check with the same rules.
   post({ type: 'progress', stage: 'Đóng gói kết quả', done: 0, total: 1 });
   const outEntries = fixGdalOutput(await outputEntries(Gdal, prefix, (rel) => `HoSoGIS/${rel}`));
+  post({ type: 'progress', stage: 'Kiểm lại hình học và topology sau khi ghi', done: 0, total: 1 });
+  const geometryNotes = await checkWrittenGeometry(Gdal, outEntries);
   const zip = await zipEntries(outEntries);
   post({ type: 'progress', stage: 'Kiểm tra lại bản chuẩn hóa', done: 0, total: 1 });
   const report = await runCheck(outEntries, undefined, { provinceCode: req.provinceCode });
-  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: plan.notes, report, outputs: plan.outputs, ms: performance.now() - t0 });
+  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...plan.notes, ...topo.notes, ...geometryNotes], report, outputs: plan.outputs, ms: performance.now() - t0 });
 }
 
 self.onmessage = (ev: MessageEvent<NormalizeRequest>) => {

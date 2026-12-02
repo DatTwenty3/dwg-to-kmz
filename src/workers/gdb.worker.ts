@@ -5,7 +5,9 @@
 // After the report, the geometries are decoded and sent as a WGS84 document for the map next to the report.
 import type { CadDocument } from '@/lib/cad/types';
 import { gdbEntriesFromZip, runCheck, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
+import { collectGdbs } from '@/lib/gdb/catalog';
 import { gdbToCad } from '@/lib/gdb/toCad';
+import { applyTopologyAudit, auditGdbs } from '@/lib/gdb/topologyCheck';
 import { WGS84_PROJ4 } from '@/lib/geo/crs';
 import { transformDocument } from '@/lib/geo/transform';
 
@@ -16,12 +18,18 @@ export type GdbWorkerResponse =
   | { type: 'progress'; done: number; total: number; name: string }
   | { type: 'done'; report: SubmissionReport; zipCount: number }
   | { type: 'map'; doc: CadDocument | null; error?: string }
+  /** The report again with the topology findings (measured after the map: it takes a few seconds on a big HoSoGIS). */
+  | { type: 'topology'; report: SubmissionReport | null; checked: string[]; error?: string }
   | { type: 'error'; message: string };
 
 const post = (m: GdbWorkerResponse) => self.postMessage(m);
 
 let entries: GdbEntry[] = [];
 let zipCount = 0;
+/** Topology findings of the files picked (they do not depend on the province). */
+let topology: Awaited<ReturnType<typeof auditGdbs>> | null = null;
+/** The last report sent: a re-check with another province can come while the topology is measured. */
+let latest: SubmissionReport | null = null;
 
 self.onmessage = async (ev: MessageEvent<GdbWorkerRequest>) => {
   const req = ev.data;
@@ -29,6 +37,7 @@ self.onmessage = async (ev: MessageEvent<GdbWorkerRequest>) => {
     if (req.type === 'check') {
       entries = [];
       zipCount = 0;
+      topology = null;
       for (const { path, file } of req.files) {
         if (/\.zip$/i.test(path)) {
           zipCount++;
@@ -41,6 +50,8 @@ self.onmessage = async (ev: MessageEvent<GdbWorkerRequest>) => {
     const report = await runCheck(entries, (done, total, name) => post({ type: 'progress', done, total, name }), {
       provinceCode: req.provinceCode ?? null,
     });
+    if (topology) applyTopologyAudit(report, topology);
+    latest = report;
     post({ type: 'done', report, zipCount });
     // The map only depends on the files, not on the province: built once per upload.
     if (req.type === 'check' && report.gdbs.length) {
@@ -50,6 +61,15 @@ self.onmessage = async (ev: MessageEvent<GdbWorkerRequest>) => {
         post({ type: 'map', doc });
       } catch (e) {
         post({ type: 'map', doc: null, error: e instanceof Error ? e.message : String(e) });
+      }
+      try {
+        const mine = entries;
+        const found = await auditGdbs(collectGdbs(mine).gdbs);
+        if (mine !== entries) return; // other files picked meanwhile
+        topology = found;
+        post({ type: 'topology', report: latest && applyTopologyAudit(latest, found), checked: found.map((t) => t.db) });
+      } catch (e) {
+        post({ type: 'topology', report: null, checked: [], error: e instanceof Error ? e.message : String(e) });
       }
     }
   } catch (e) {

@@ -8,8 +8,9 @@
 import initGdalJs from 'gdal3.js';
 import JSZip from 'jszip';
 import initSqlJs, { type SqlJsStatic } from 'sql.js';
-import type { GdbEntry } from '@/lib/gdb';
-import { schemaKey } from '@/lib/gdb/normalize';
+import { collectGdbs, readCatalog, type GdbEntry } from '@/lib/gdb';
+import { areaLayers, invalidAreas, invalidAreasNote, schemaKey } from '@/lib/gdb/normalize';
+import { auditGdbs } from '@/lib/gdb/topologyCheck';
 import { buildSchemaGpkg } from '@/lib/gdb/schemaGpkg';
 
 export type Gdal = Awaited<ReturnType<typeof initGdalJs>>;
@@ -89,11 +90,51 @@ export async function outputEntries(Gdal: Gdal, prefix: string, rename: (rel: st
   return out;
 }
 
+/** A GeoJSON layer as a stored zip (`<name>.geojson.zip`): opened with the geodatabases through /vsizip/ in one `open`. */
+export async function geojsonZipFile(fileName: string, json: string): Promise<File> {
+  const zip = new JSZip();
+  zip.file(fileName, json);
+  return new File([await zip.generateAsync({ type: 'blob', compression: 'STORE' })], `${fileName}.zip`);
+}
+
 /** A stored zip of one geodatabase folder (GDAL reads it through /vsizip/). */
 export async function gdbZipFile(key: string, name: string, files: Map<string, GdbEntry>): Promise<File> {
   const zip = new JSZip();
   for (const [file, e] of files) zip.file(`${name}/${file}`, await e.read());
   return new File([await zip.generateAsync({ type: 'blob', compression: 'STORE' })], `${key}.gdb.zip`);
+}
+
+/**
+ * The check after writing: every written geodatabase is opened again, its areas tested with GEOS (as QGIS / ArcGIS
+ * would) and its topology measured with the rules of the export (`auditGdbs`). Notes per geodatabase; a check that
+ * cannot run says so instead of failing the export.
+ */
+export async function checkWrittenGeometry(Gdal: Gdal, entries: GdbEntry[]): Promise<string[]> {
+  const notes: string[] = [];
+  const { gdbs } = collectGdbs(entries);
+  for (let i = 0; i < gdbs.length; i++) {
+    const g = gdbs[i];
+    const db = g.name.replace(/\.gdb$/i, '');
+    try {
+      const layers = areaLayers((await readCatalog(g)).classes);
+      if (!layers.length) continue;
+      const opened = await openAll(Gdal, [await gdbZipFile(`chk${i}`, g.name, g.files)], ['vsizip']);
+      try {
+        notes.push(invalidAreasNote(db, await invalidAreas(Gdal, opened.datasets[0], layers)));
+      } finally {
+        for (const d of opened.datasets) await Gdal.close(d).catch(() => {});
+      }
+    } catch (e) {
+      notes.push(`${db}: không kiểm lại được hình học sau khi ghi (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  // Topology (overlaps, gaps, beyond the boundary, duplicate lines, ends short of a line), read back without GDAL.
+  try {
+    for (const r of await auditGdbs(gdbs)) notes.push(r.note);
+  } catch (e) {
+    notes.push(`Không kiểm lại được topology sau khi ghi (${e instanceof Error ? e.message : String(e)})`);
+  }
+  return notes;
 }
 
 /** HoSoGIS.zip from output entries. */
@@ -123,4 +164,4 @@ export async function schemaFiles(dbs: string[]): Promise<File[]> {
 }
 
 /** Dataset key of an opened file: "s0.gdb.zip" → "s0", "tt16schemaHienTrang.gpkg.zip" → "tt16schemaHienTrang". */
-export const datasetKey = (path: string) => path.replace(/^.*\//, '').replace(/\.(gdb|gpkg)\.zip$/i, '');
+export const datasetKey = (path: string) => path.replace(/^.*\//, '').replace(/\.(gdb|gpkg|geojson)\.zip$/i, '');

@@ -54,7 +54,7 @@ import { locateVn2000, type Vn2000Guess } from '@/lib/geo/search';
 import { transformDocument } from '@/lib/geo/transform';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
 import { loadSvgLibrary } from '@/lib/dwg2gdb/qgisSvg';
-import { datasetKey, gdal, gdalFailure, gdbZipFile, nextPrefix, openAll, outputEntries, schemaFiles, zipEntries } from './gdalRuntime';
+import { checkWrittenGeometry, datasetKey, gdal, gdalFailure, gdbZipFile, nextPrefix, openAll, outputEntries, schemaFiles, zipEntries } from './gdalRuntime';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -381,6 +381,8 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
 
   post({ type: 'progress', stage: 'Đóng gói và kiểm tra HoSoGIS', done: 0, total: 1 });
   const out: { path: string; bytes: Uint8Array; read: () => Promise<Uint8Array> }[] = fixGdalOutput(await outputEntries(Gdal, p2, (rel) => `HoSoGIS/${rel}`));
+  post({ type: 'progress', stage: 'Kiểm lại hình học và topology sau khi ghi', done: 0, total: 1 });
+  const geometryNotes = await checkWrittenGeometry(Gdal, out);
   // "Bản vẽ CAD": the summary drawing as <projectName>.gpkg (the project draws it like AutoCAD). Not needed for the geodatabases,
   // so a failure only leaves it out.
   let cad: { counts: Record<'lines' | 'areas' | 'texts' | 'points', number>; patternColors: string[] } | undefined;
@@ -455,7 +457,7 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
     zip,
     fileName: 'HoSoGIS.zip',
     dxf,
-    notes: [...built.notes, ...plan.notes, ...(cadNote ? [cadNote] : []), ...(qgzName
+    notes: [...built.notes, ...plan.notes, ...geometryNotes, ...(cadNote ? [cadNote] : []), ...(qgzName
         ? [
             `Tạo tệp tổng hợp ${qgzName} (QGIS): các lớp tô màu theo phân loại như bản vẽ, nhãn theo tên đối tượng${svgCount ? `, nhúng ${svgCount} ký hiệu SVG của Thông tư 16` : ''}`,
           ]

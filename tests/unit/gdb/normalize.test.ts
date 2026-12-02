@@ -4,9 +4,11 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { collectGdbs, readCatalog, runCheck, type GdbEntry } from '@/lib/gdb';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
-import { executePlan, fixClassName, pascalName, planNormalization, schemaKey, type NormalizeSource } from '@/lib/gdb/normalize';
+import { areaLayers, executePlan, fixClassName, invalidAreas, invalidAreasNote, pascalName, planNormalization, schemaKey, type NormalizeSource } from '@/lib/gdb/normalize';
+import { tt16Wkt } from '@/lib/gdb/tt16Schema';
 import { buildSchemaGpkg } from '@/lib/gdb/schemaGpkg';
 import { TT16_SCHEMA } from '@/lib/gdb/tt16Schema';
+import { auditGdbs, fixSourceTopology } from '@/lib/gdb/topologyCheck';
 import { readTable } from '@/lib/gdb';
 import initSqlJs from 'sql.js';
 import { FIXTURE_HAMGIANG, FIXTURE_HOSOGIS } from '../fixtures';
@@ -46,6 +48,7 @@ describe('missing databases', () => {
     expect(ht.map((s) => s.source)).toEqual([schemaKey('HienTrang'), 's0']);
     expect(ht[0].args).toContain('LAYER_ALIAS=Chức năng sử dụng đất');
     expect(ht[1].args).toContain('-append');
+    expect(ht[1].args).toContain('-makevalid'); // areas go through GEOS MakeValid when written
     expect(ht[1].args.join(' ')).toMatch(/'1' AS character\(50\)\) AS trangThaiQuyHoach/);
     expect(planNormalization([src], { maHoSoQH: '86QHC1000001', maThongTinQH: '862611000001', createMissingDatabases: false }).outputs).toEqual(['HienTrang']);
   });
@@ -86,6 +89,17 @@ async function normalizeFixture(dir: string, tag: string) {
     paths.push(`${work}/in/${key}.gdb.zip`);
     sources.push({ key, name: g.name, database: before.gdbs.find((r) => r.dir === g.dir)?.database ?? null, catalog: await readCatalog(g) });
   }
+  // Topology fixed first, as the worker does: changed classes are read from GeoJSON (zipped, opened with the rest).
+  const t1 = Date.now();
+  const topo = fixSourceTopology(sources);
+  const topoMs = Date.now() - t1;
+  for (const s of sources) s.topology = topo.overrides.get(s.key);
+  for (const l of topo.layers) {
+    const z = new JSZip();
+    z.file(l.fileName, l.json);
+    writeFileSync(`${work}/in/${l.fileName}.zip`, await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    paths.push(`${work}/in/${l.fileName}.zip`);
+  }
   const plan = planNormalization(sources, OPTS);
   const SQL = await initSqlJs();
   for (const db of plan.schemas) {
@@ -96,7 +110,7 @@ async function normalizeFixture(dir: string, tag: string) {
   }
   const opened = await Gdal.open(paths, [], ['vsizip']);
   expect(opened.errors).toEqual([]);
-  const datasets = new Map<string, unknown>(opened.datasets.map((d: { path: string }) => [d.path.replace(/^.*\//, '').replace(/\.(gdb|gpkg)\.zip$/, ''), d]));
+  const datasets = new Map<string, unknown>(opened.datasets.map((d: { path: string }) => [d.path.replace(/^.*\//, '').replace(/\.(gdb|gpkg|geojson)\.zip$/, ''), d]));
   const t0 = Date.now();
   try {
     await executePlan(Gdal, datasets, plan, `${tag}_`);
@@ -107,8 +121,134 @@ async function normalizeFixture(dir: string, tag: string) {
   const raw = walk(`${WORK}/out`, `${WORK}/out`).filter((e) => e.path.startsWith(`${tag}_`));
   const outEntries = fixGdalOutput(await Promise.all(raw.map(async (e) => ({ path: e.path.replace(`${tag}_`, 'HoSoGIS/'), bytes: new Uint8Array(await e.read()) }))));
   const after = await runCheck(outEntries, undefined, { provinceCode: '86' });
-  return { before, after, plan, ms, errs, outEntries };
+  const audit = await auditGdbs(collectGdbs(outEntries).gdbs);
+  return { before, after, plan, ms, errs, outEntries, topo, topoMs, audit, sources };
 }
+
+describe('geometry after writing', () => {
+  it('an invalid area (a bow-tie) is made valid by the normalisation, and the check reads it back', async () => {
+    const Gdal = (await gdal()) as Gdal & { ogrinfo: (d: unknown, o: string[]) => Promise<unknown>; close: (d: unknown) => Promise<void> };
+    const work = `${WORK}/bowtie`;
+    mkdirSync(`${work}/in`, { recursive: true });
+    const x = 580000;
+    const y = 1100000;
+    const geojson = {
+      type: 'FeatureCollection',
+      features: [
+        { type: 'Feature', properties: { phanLoai: 'Đất ở' }, geometry: { type: 'MultiPolygon', coordinates: [[[[x, y], [x + 20, y + 20], [x + 20, y], [x, y + 20], [x, y]]]] } },
+        { type: 'Feature', properties: { phanLoai: 'Đất lúa' }, geometry: { type: 'MultiPolygon', coordinates: [[[[x + 50, y], [x + 70, y], [x + 70, y + 20], [x + 50, y + 20], [x + 50, y]]]] } },
+      ],
+    };
+    writeFileSync(`${work}/in/ChucNangSuDungDat_A.geojson`, JSON.stringify(geojson));
+    const src = await Gdal.open([`${work}/in/ChucNangSuDungDat_A.geojson`], [], []);
+    await Gdal.ogr2ogr(src.datasets[0], ['-f', 'OpenFileGDB', '-a_srs', tt16Wkt(105.5, 3), '-nlt', 'MULTIPOLYGON', '-nln', 'ChucNangSuDungDat_A', '-lco', 'FEATURE_DATASET=HienTrangSuDungDat'], 'bowtie1_HienTrang');
+    const stage1 = walk(`${WORK}/out/bowtie1_HienTrang.gdb`, `${WORK}/out`).map((e) => ({ ...e, path: e.path.replace('bowtie1_', '') }));
+    const g = collectGdbs(stage1).gdbs[0];
+    const catalog = await readCatalog(g);
+    expect(areaLayers(catalog.classes)).toEqual(['ChucNangSuDungDat_A']);
+    const before = await Gdal.open([`${WORK}/out/bowtie1_HienTrang.gdb`], [], []);
+    const bad = await invalidAreas(Gdal, before.datasets[0], ['ChucNangSuDungDat_A']);
+    expect(bad.map((b) => b.count)).toEqual([1]);
+    expect(invalidAreasNote('HienTrang', bad)).toMatch(/còn 1 vùng không hợp lệ ở ChucNangSuDungDat_A \(OBJECTID 1;/);
+
+    const zip = new JSZip();
+    for (const [, e] of g.files) zip.file(`HienTrang.gdb/${e.path.slice(e.path.lastIndexOf('/') + 1)}`, await e.read());
+    writeFileSync(`${work}/in/s0.gdb.zip`, await zip.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    const plan = planNormalization([{ key: 's0', name: 'HienTrang.gdb', database: 'HienTrang', catalog }], { ...OPTS, createMissingDatabases: false });
+    const SQL = await initSqlJs();
+    const schema = new JSZip();
+    schema.file(`${schemaKey('HienTrang')}.gpkg`, buildSchemaGpkg(SQL, 'HienTrang'));
+    writeFileSync(`${work}/in/${schemaKey('HienTrang')}.gpkg.zip`, await schema.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    const opened = await Gdal.open([`${work}/in/s0.gdb.zip`, `${work}/in/${schemaKey('HienTrang')}.gpkg.zip`], [], ['vsizip']);
+    await executePlan(Gdal, new Map<string, unknown>(opened.datasets.map((d) => [d.path.replace(/^.*\//, '').replace(/\.(gdb|gpkg)\.zip$/, ''), d])), plan, 'bowtie2_');
+    const after = await Gdal.open([`${WORK}/out/bowtie2_HienTrang.gdb`], [], []);
+    const left = await invalidAreas(Gdal, after.datasets[0], ['ChucNangSuDungDat_A']);
+    expect(left).toEqual([]);
+    expect(invalidAreasNote('HienTrang', left)).toBe('HienTrang: kiểm lại hình học sau khi ghi — mọi vùng hợp lệ');
+    const n = (await Gdal.ogrinfo(after.datasets[0], ['-ro', '-dialect', 'SQLite', '-sql', 'SELECT count(*) AS n, sum(ST_Area(Shape)) AS a FROM ChucNangSuDungDat_A', '-features'])) as {
+      layers: { features: { properties: { n: number; a: number } }[] }[];
+    };
+    expect(n.layers[0].features[0].properties.n).toBe(2);
+    expect(n.layers[0].features[0].properties.a).toBeCloseTo(200 + 400, 3);
+  }, 120_000);
+});
+
+describe('topology fixed by the normalisation', () => {
+  it('overlapping areas, a line past its crossing and a line beyond the boundary are fixed; attributes and OBJECTID kept', async () => {
+    const Gdal = (await gdal()) as Gdal & { close: (d: unknown) => Promise<void> };
+    const work = `${WORK}/topo`;
+    mkdirSync(`${work}/in`, { recursive: true });
+    const x = 580000;
+    const y = 1100000;
+    const sq = (x0: number, y0: number, x1: number, y1: number) => [[[[x + x0, y + y0], [x + x1, y + y0], [x + x1, y + y1], [x + x0, y + y1], [x + x0, y + y0]]]];
+    const layer = (name: string, dataset: string, nlt: string, features: object[]) => {
+      writeFileSync(`${work}/in/${name}.geojson`, JSON.stringify({ type: 'FeatureCollection', name, features }));
+      return { name, dataset, nlt };
+    };
+    const layers = [
+      layer('RanhGioiQuyHoach_A', 'ViTriRanhGioi', 'MULTIPOLYGON', [{ type: 'Feature', properties: { phanLoai: 'Ranh', ngayQDQH: '2025-03-04T00:00:00' }, geometry: { type: 'MultiPolygon', coordinates: sq(0, 0, 500, 500) } }]),
+      layer('ChucNangSuDungDat_A', 'QuyHoachSuDungDat', 'MULTIPOLYGON', [
+        { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'Lô A', danSo: 120 }, geometry: { type: 'MultiPolygon', coordinates: sq(10, 10, 110, 110) } },
+        { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'Lô B', danSo: 80 }, geometry: { type: 'MultiPolygon', coordinates: sq(100, 10, 200, 110) } },
+      ]),
+      layer('MangLuoiGiaoThongDuongBo_L', 'QuyHoachGiaoThong', 'MULTILINESTRING', [
+        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 1' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 0, y + 300], [x + 400, y + 300]]] } },
+        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 2' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 200, y + 200], [x + 200, y + 300.6]]] } },
+        { type: 'Feature', properties: { phanLoai: 'Đường', tenDoiTuong: 'Đường 3' }, geometry: { type: 'MultiLineString', coordinates: [[[x + 450, y + 400], [x + 650, y + 400]]] } },
+      ]),
+    ];
+    for (const l of layers) {
+      const src = await Gdal.open([`${work}/in/${l.name}.geojson`], [], []);
+      const first = l === layers[0];
+      await Gdal.ogr2ogr(src.datasets[0], ['-f', 'OpenFileGDB', ...(first ? [] : ['-update']), '-a_srs', tt16Wkt(105.5, 3), '-nlt', l.nlt, '-nln', l.name, '-lco', `FEATURE_DATASET=${l.dataset}`], 'topo1_QuyHoach');
+    }
+    const stage1 = walk(`${WORK}/out/topo1_QuyHoach.gdb`, `${WORK}/out`).map((e) => ({ ...e, path: e.path.replace('topo1_', '') }));
+    const g = collectGdbs(stage1).gdbs[0];
+    const sources: NormalizeSource[] = [{ key: 's0', name: 'QuyHoach.gdb', database: 'QuyHoach', catalog: await readCatalog(g) }];
+    expect((await auditGdbs([g])).map((r) => r.note)).toEqual([expect.stringMatching(/ChucNangSuDungDat_A: 1 cặp vùng chồng nhau.*MangLuoiGiaoThongDuongBo_L: 1 đối tượng ra ngoài ranh, 1 đầu đường/)]);
+
+    const topo = fixSourceTopology(sources);
+    expect(topo.layers.map((l) => l.cls).sort()).toEqual(['ChucNangSuDungDat_A', 'MangLuoiGiaoThongDuongBo_L']);
+    expect(topo.notes.join(' | ')).toMatch(/Khoét 1 vùng/);
+    const paths = [`${work}/in/s0.gdb.zip`];
+    const zip = new JSZip();
+    for (const [, e] of g.files) zip.file(`QuyHoach.gdb/${e.path.slice(e.path.lastIndexOf('/') + 1)}`, await e.read());
+    writeFileSync(paths[0], await zip.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    for (const l of topo.layers) {
+      const z = new JSZip();
+      z.file(l.fileName, l.json);
+      writeFileSync(`${work}/in/${l.fileName}.zip`, await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+      paths.push(`${work}/in/${l.fileName}.zip`);
+    }
+    sources[0].topology = topo.overrides.get('s0');
+    const plan = planNormalization(sources, { ...OPTS, createMissingDatabases: false });
+    expect(plan.steps.filter((s) => /^t[0-9]+$/.test(s.source)).map((s) => s.label).sort()).toEqual(['QuyHoachGiaoThong / MangLuoiGiaoThongDuongBo_L', 'QuyHoachSuDungDat / ChucNangSuDungDat_A']);
+    const SQL = await initSqlJs();
+    const schema = new JSZip();
+    schema.file(`${schemaKey('QuyHoach')}.gpkg`, buildSchemaGpkg(SQL, 'QuyHoach'));
+    writeFileSync(`${work}/in/${schemaKey('QuyHoach')}.gpkg.zip`, await schema.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    paths.push(`${work}/in/${schemaKey('QuyHoach')}.gpkg.zip`);
+    const opened = await Gdal.open(paths, [], ['vsizip']);
+    expect(opened.errors).toEqual([]);
+    const key = (p: string) => p.replace(/^.*\//, '').replace(/\.(gdb|gpkg|geojson)\.zip$/, '');
+    await executePlan(Gdal, new Map<string, unknown>(opened.datasets.map((d) => [key(d.path), d])), plan, 'topo2_');
+
+    const out = walk(`${WORK}/out/topo2_QuyHoach.gdb`, `${WORK}/out`).map((e) => ({ ...e, path: e.path.replace('topo2_', '') }));
+    const og = collectGdbs(out).gdbs[0];
+    expect((await auditGdbs([og]))[0].note).toMatch(/không còn vùng chồng nhau/);
+    const cat = await readCatalog(og);
+    const land = [...cat.classes.find((c) => c.name === 'ChucNangSuDungDat_A')!.rows()];
+    expect(land.map((r) => [r.OBJECTID, r.tenDoiTuong, r.danSo, r.maDoiTuong])).toEqual([
+      [1, 'Lô A', 120, '86QHC1000001-ChucNangSuDungDat_A-1'],
+      [2, 'Lô B', 80, '86QHC1000001-ChucNangSuDungDat_A-2'],
+    ]);
+    const roads = [...cat.classes.find((c) => c.name === 'MangLuoiGiaoThongDuongBo_L')!.rows()];
+    // Đường 3 runs 150 m past the boundary: cut to its 50 m inside.
+    expect(roads.map((r) => [r.OBJECTID, r.tenDoiTuong, Math.round(Number(r.Shape_Length))])).toEqual([[1, 'Đường 1', 400], [2, 'Đường 2', 100], [3, 'Đường 3', 50]]);
+    const ranh = [...cat.classes.find((c) => c.name === 'RanhGioiQuyHoach_A')!.rows()];
+    expect(ranh).toHaveLength(1);
+  }, 120_000);
+});
 
 /** Every template class is in the output with the template's fields (order, type, alias, domain), alias, group and shape type. */
 async function expectTemplate(entries: GdbEntry[]) {
@@ -141,8 +281,15 @@ for (const [tag, dir] of [
 ] as const) {
   describe.skipIf(!existsSync(dir))(`Chuẩn hóa TT16 — ${tag}`, () => {
     it('rebuilds every geodatabase to the circular, geometry untouched', async () => {
-      const { before, after, plan, ms, errs, outEntries } = await normalizeFixture(dir, tag);
-      console.log(`${tag}: ${plan.steps.length} steps in ${ms} ms`, plan.notes, errs.slice(-3));
+      const { before, after, plan, ms, errs, outEntries, topo, topoMs, audit, sources } = await normalizeFixture(dir, tag);
+      const sourcesOf = (db: string | null) => sources.filter((s) => s.database === db).map((s) => s.key);
+      console.log(`${tag}: ${plan.steps.length} steps in ${ms} ms, topology ${topoMs} ms`, plan.notes, topo.notes, audit.map((a) => a.note), errs.slice(-3));
+      // Topology: nothing left for the check after writing. A class whose union cannot be computed (Hàm Giang's
+      // PhanVungSDDkhac_A, 15k polygons) has its gaps unchecked, said so — and nothing else found.
+      for (const a of audit) {
+        for (const f of a.found) expect([f.overlaps, f.gaps, f.outside, f.duplicateLines, f.shortEnds], `${a.db} ${f.cls}`).toEqual([0, 0, 0, 0, 0]);
+        expect(a.note, a.db).toMatch(/kiểm topology sau khi ghi (— không còn|còn — [A-Za-z_]+: không kiểm được khe hở)/);
+      }
       expect(after.gdbs.map((g) => g.fileName).sort()).toEqual(['HienTrang.gdb', 'MocGioi.gdb', 'NenDiaHinh.gdb', 'QuyHoach.gdb']);
       for (const g of after.gdbs) {
         // Every required group is there, every class has exactly the 6 fields, codes valid.
@@ -151,13 +298,16 @@ for (const [tag, dir] of [
           expect(c.status, `${g.fileName} ${c.name}: ${JSON.stringify(c.issues)} ${JSON.stringify(c.fields.flatMap((f) => f.issues))}`).not.toBe('error');
           expect(c.extraFields).toEqual([]);
         }
-        // Same number of features per class as before.
+        // Same number of features per class as before, but those the topology fix took out (outside the boundary,
+        // covered by smaller areas).
         const src = before.gdbs.find((b) => b.database === g.database);
         if (src)
           for (const c of src.datasets.flatMap((d) => d.classes).concat(src.rootClasses)) {
             if (c.rowCount === null || c.status === 'absent') continue;
             const out = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].find((x) => (x.actualName ?? x.name).toLowerCase() === (c.actualName ?? c.name).toLowerCase());
-            expect(out?.rowCount, `${g.fileName} ${c.name}`).toBe(c.rowCount);
+            const fixed = topo.layers.find((l) => l.cls.toLowerCase() === (c.actualName ?? c.name).toLowerCase() && sourcesOf(g.database).includes(l.source));
+            const emptied = sources.some((s) => sourcesOf(g.database).includes(s.key) && s.topology?.get((c.actualName ?? c.name).toLowerCase()) === '');
+            expect(out?.rowCount, `${g.fileName} ${c.name}`).toBe(fixed ? fixed.features : emptied ? 0 : c.rowCount);
           }
       }
       // Every group (empty ones created by the normalisation included) has the "đúng hệ tọa độ" verdict.

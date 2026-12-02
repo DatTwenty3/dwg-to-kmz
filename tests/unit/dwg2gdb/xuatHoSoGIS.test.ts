@@ -36,10 +36,11 @@ import {
 import { collectGdbs, readCatalog, runCheck, type GdbEntry } from '@/lib/gdb';
 import { codeForProvince } from '@/lib/gdb/crs';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
-import { executePlan, planNormalization, schemaKey, type NormalizeSource } from '@/lib/gdb/normalize';
+import { areaLayers, executePlan, invalidAreas, invalidAreasNote, planNormalization, schemaKey, type NormalizeSource } from '@/lib/gdb/normalize';
 import { buildSchemaGpkg } from '@/lib/gdb/schemaGpkg';
 import { loadSvgLibrary } from '@/lib/dwg2gdb/qgisSvg';
 import { sampleCodes } from '@/lib/gdb/tt16';
+import { auditGdbs } from '@/lib/gdb/topologyCheck';
 import { locateVn2000 } from '@/lib/geo/search';
 import { toDxf } from '@/lib/export/dxf';
 import { WASM_DIR } from '../fixtures';
@@ -143,6 +144,17 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
     await executePlan(Gdal, ds2, plan, 'out_');
     const raw = entriesOf(`${WORK}/out`).filter((e) => e.path.startsWith('out_'));
     const out: GdbEntry[] = fixGdalOutput(await Promise.all(raw.map(async (e) => ({ path: e.path.replace(/^out_/, 'HoSoGIS/'), bytes: new Uint8Array(await e.read()) }))));
+    // The check after writing (as the workers do): the written areas read back through GEOS.
+    const geometryNotes: string[] = [];
+    for (const g of collectGdbs(out).gdbs) {
+      const layers = areaLayers((await readCatalog(g)).classes);
+      if (!layers.length) continue;
+      const opened = await Gdal.open([`${WORK}/out/out_${g.name}`], [], []);
+      geometryNotes.push(invalidAreasNote(g.name.replace(/\.gdb$/i, ''), await invalidAreas(Gdal, opened.datasets[0], layers)));
+      await Gdal.close(opened.datasets[0]);
+    }
+    for (const r of await auditGdbs(collectGdbs(out).gdbs)) geometryNotes.push(r.note);
+    for (const n of geometryNotes) console.log(n);
 
     // ── "Bản vẽ CAD" (.gpkg) + the QGIS project.
     const roleOf = new Map(a.drawings.map((d) => [d.id, d]));
@@ -207,7 +219,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
           unused: folder.unused.map((u) => u.name),
           classes: built.classes.map((c) => ({ target: c.target, count: c.features.length, named: c.features.filter((f) => f.tenDoiTuong).length })),
           catalogs,
-          notes: built.notes,
+          notes: [...built.notes, ...geometryNotes],
           cad: { counts: cad.counts, thinned: cad.thinned },
           check: {
             issues: report.issues,

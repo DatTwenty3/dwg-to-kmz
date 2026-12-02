@@ -35,6 +35,9 @@ export interface NormalizeSource {
   /** TT16 database it is (from the check), or null when unknown. */
   database: string | null;
   catalog: GdbCatalog;
+  /** Classes (lower-case name) read from another dataset instead: the GeoJSON of `fixSourceTopology` (same fields);
+   *  '' = no feature left (the class is written empty). */
+  topology?: Map<string, string>;
 }
 
 export interface NormalizeStep {
@@ -61,6 +64,12 @@ export interface NormalizePlan {
 }
 
 const GEOM_NLT: Record<GeomCode, string> = { A: 'MULTIPOLYGON', L: 'MULTILINESTRING', P: 'POINT' };
+
+/**
+ * Areas are written through GEOS MakeValid (+ lower-dimension parts dropped): the last word on validity, after the
+ * storage grid's rounding of the source (self-touching rings, a crossing made by rounding). A valid area passes unchanged.
+ */
+const makeValid = (geom: GeomCode | null): string[] => (geom === 'A' ? ['-makevalid', '-nlt', 'MULTIPOLYGON'] : []);
 const GEOM_OF_SHAPE: Record<string, GeomCode> = {
   esriGeometryPolygon: 'A',
   esriGeometryPolyline: 'L',
@@ -105,7 +114,7 @@ function outputWkt(classes: GdbClass[]): string | null {
 }
 
 /** Same projection parameters (only the name may differ). */
-function sameSr(a: string, b: string): boolean {
+export function sameSr(a: string, b: string): boolean {
   const x = parseSr(a);
   const y = parseSr(b);
   return !!x && !!y && x.vn2000 === y.vn2000 && x.lon0 === y.lon0 && x.zone === y.zone;
@@ -175,6 +184,48 @@ export interface OgrRunner<D> {
   ogr2ogr(dataset: D, options: string[], outputName: string): Promise<unknown>;
 }
 
+/** The part of gdal3.js the check after writing needs. */
+export interface OgrInfoRunner<D> {
+  ogrinfo(dataset: D, options: string[]): Promise<unknown>;
+}
+
+export interface InvalidAreas {
+  layer: string;
+  /** OBJECTIDs of the invalid areas (at most 20) and their count. */
+  ids: number[];
+  count: number;
+  /** GEOS' reason for the first one. */
+  reason: string;
+}
+
+/**
+ * Reads the written areas back (OGR SQLite dialect, GEOS) and lists the invalid ones — what QGIS / ArcGIS
+ * "Check Geometry" would find. `layers` = the area classes with features.
+ */
+export async function invalidAreas<D>(gdal: OgrInfoRunner<D>, dataset: D, layers: string[]): Promise<InvalidAreas[]> {
+  const out: InvalidAreas[] = [];
+  for (const layer of layers) {
+    const q = `SELECT OBJECTID AS id, IsValidReason(Shape) AS why FROM "${layer.replace(/"/g, '""')}" WHERE ST_IsValid(Shape) = 0`;
+    const r = (await gdal.ogrinfo(dataset, ['-ro', '-dialect', 'SQLite', '-sql', q, '-features'])) as {
+      layers?: { features?: { properties?: { id?: number; why?: string } }[] }[];
+    };
+    const fs = r.layers?.[0]?.features ?? [];
+    if (fs.length)
+      out.push({ layer, count: fs.length, ids: fs.slice(0, 20).map((f) => Number(f.properties?.id)), reason: String(fs[0].properties?.why ?? '') });
+  }
+  return out;
+}
+
+/** Names of the area classes that have features (what `invalidAreas` reads back). */
+export const areaLayers = (classes: GdbClass[]): string[] =>
+  classes.filter((c) => !c.error && c.rowCount > 0 && GEOM_OF_SHAPE[c.shapeType] === 'A').map((c) => c.name);
+
+/** The note for the check after writing. */
+export function invalidAreasNote(db: string, found: InvalidAreas[]): string {
+  if (!found.length) return `${db}: kiểm lại hình học sau khi ghi — mọi vùng hợp lệ`;
+  return `${db}: sau khi ghi còn ${found.map((f) => `${f.count} vùng không hợp lệ ở ${f.layer} (OBJECTID ${f.ids.join(', ')}${f.count > f.ids.length ? '…' : ''}; ${f.reason})`).join('; ')}`;
+}
+
 /**
  * Runs the plan. `datasets` maps NormalizeSource.key → opened GDAL dataset; `prefix` makes the output folder names
  * unique per run (the virtual file system keeps earlier outputs). Throws with the failing step's label.
@@ -234,16 +285,18 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   const copyExtra = (out: string, src: NormalizeSource, cls: GdbClass, dataset: string | null, name: string, wkt: string | null) => {
     const geom = GEOM_OF_SHAPE[cls.shapeType] ?? null;
     droppedFields += extraFieldCount(cls, six);
+    const fixed = src.topology?.get(cls.name.toLowerCase());
     push({
       out,
-      source: src.key,
+      source: fixed || src.key,
       label: `${dataset ? dataset + ' / ' : ''}${name}`,
       features: cls.rowCount,
       args: [
         '-preserve_fid',
+        ...makeValid(geom),
         ...(wkt && cls.wkt && sameSr(cls.wkt, wkt) ? ['-a_srs', wkt] : []),
         '-sql',
-        `SELECT ${minimalSelect(cls, name, o)} FROM ${ident(cls.name)}`,
+        `SELECT ${minimalSelect(cls, name, o)} FROM ${ident(cls.name)}${fixed === '' ? ' WHERE 0 = 1' : ''}`,
         '-nln',
         name,
         ...lco(dataset, geom, cls.alias && cls.alias !== cls.name ? cls.alias : undefined),
@@ -278,13 +331,14 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
         if (cls.name !== spec.name) renamed++;
         if ((cls.dataset ?? '').toLowerCase() !== ds.name.toLowerCase()) moved++;
         droppedFields += extraFieldCount(cls, new Set(spec.fields.map((f) => f.name.toLowerCase())));
-        if (!cls.rowCount) continue;
+        const fixed = src.topology?.get(cls.name.toLowerCase());
+        if (!cls.rowCount || fixed === '') continue;
         push({
           out,
-          source: src.key,
+          source: fixed ?? src.key,
           label: `${ds.name} / ${spec.name}`,
           features: cls.rowCount,
-          args: ['-append', '-preserve_fid', ...reproject(cls, wkt), '-sql', `SELECT ${templateSelect(spec, cls, db.name, o)} FROM ${ident(cls.name)}`, '-nln', spec.name],
+          args: ['-append', '-preserve_fid', ...makeValid(spec.geom), ...reproject(cls, wkt), '-sql', `SELECT ${templateSelect(spec, cls, db.name, o)} FROM ${ident(cls.name)}`, '-nln', spec.name],
         });
       }
     if (!src) return;

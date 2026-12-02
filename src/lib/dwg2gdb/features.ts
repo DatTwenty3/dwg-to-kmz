@@ -12,6 +12,7 @@ import { chainIds, layerRank, layerSurface, parseBridgeText, parseRoadText, pars
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import { entryFor, targetOption, type MappingEntry, type ReassignEntry } from './template';
 import { mergeOverlappingAreas } from './overlap';
+import { fixTopology, topologyNotes } from './topology';
 import { symbolsOfSection, type Tt16Symbol } from './tt16Symbols';
 
 export type GeoJsonGeometry =
@@ -79,6 +80,8 @@ export interface BuildOptions {
   sourceInGhiChu: boolean;
   /** Objects the user sent to another class one by one (reassignKey → class). */
   reassign?: ReadonlyMap<string, ReassignEntry>;
+  /** false: features as converted, without the topology fixes of topology.ts (default on). */
+  topology?: boolean;
 }
 
 export interface BuildResult {
@@ -572,6 +575,8 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
     }
   }
   if (united) notes.push(`Hợp ${absorbed + united} vùng cùng loại chồng lên nhau thành ${united} vùng`);
+  // Topology as ArcGIS checks it: valid shapes, inside the boundary, no overlaps / gaps, no doubled lines, line ends that meet.
+  if (o.topology !== false) notes.push(...topologyNotes(fixTopology([...byTarget.values()], o.boundary)));
   const classes: ClassData[] = [...byTarget.values()]
     .filter((c) => c.features.length)
     .map((c) => ({ target: c.target, db: c.db, dataset: c.dataset, cls: c.cls, geom: c.geom, features: c.features, styles: stylesOf(c.tally) }));

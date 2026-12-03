@@ -58,6 +58,13 @@ export function domainLabel(db: string, domain: string, code: string): string | 
 }
 
 /** Code of a description (exact, then diacritics-insensitive). */
+/** Every label of a domain, in any geodatabase of the template that has it. */
+export function domainLabels(domain: string): string[] {
+  const out = new Set<string>();
+  for (const db of Object.values(TT16_SCHEMA.domains)) for (const [, n] of db[domain]?.values ?? []) out.add(n);
+  return [...out];
+}
+
 export function domainCode(db: string, domain: string, label: string): string | null {
   const values = TT16_SCHEMA.domains[db]?.[domain]?.values ?? [];
   const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().trim();

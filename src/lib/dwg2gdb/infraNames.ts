@@ -5,7 +5,7 @@
 // ĐƯỜNG ỐNG" table ("Tuyến điện nổi", "Đường ống cấp nước", "Cống ngầm thoát nước mưa"…) and the roads by rank
 // ("Quốc lộ", "Đường tỉnh"…, "Tim đường"). What the old label said that the name drops (voltage, surface) goes to the
 // fields of the template made for it (dienThe, capDienThe, loaiChatLieuTraiMat…), and the old label to ghiChu.
-import { domainCode } from '@/lib/gdb/tt16Schema';
+import { domainCode, domainLabels } from '@/lib/gdb/tt16Schema';
 import type { CategoryStyle, ClassData, GisFeature } from './features';
 import { appendixName, landUseOfAppendixName, symbolsOfSection } from './tt16Symbols';
 
@@ -37,14 +37,124 @@ export const MUC8_NAMES = [
   'Chỉ giới xây dựng',
   'Cầu bê tông',
   'Giếng thu',
+  'Đường điện chiếu sáng',
 ] as const;
+
+/**
+ * Names of classes Phụ lục I gives no symbol of their own, taken from the domain of the template made for them (the
+ * "chú giải chuẩn" hosoquyhoach.gis.vn checks): CongTrinh_A by CongTrinhKienTruc ("Nhà, công trình" was reported for
+ * every building of Bình Phú), the lights by CongTrinhChieuSang (Mục 8 draws "Đèn một phía" / "Đèn hai phía").
+ */
+export const BUILDING_NAMES = [
+  'Công trình xây dựng',
+  'Công trình cấp 1',
+  'Công trình cấp 2',
+  'Công trình cấp 3',
+  'Công trình cấp 4',
+  'Nhà tạm',
+  'Nhà kiên cố',
+  'Nhà bán kiên cố',
+  'Khác',
+] as const;
+export const LIGHT_NAMES = ['Đèn một phía', 'Đèn hai phía', 'Đèn ba phía', 'Đèn chiếu sáng kết hợp', 'Tủ điện chiếu sáng', 'Đèn điện chiếu sáng'] as const;
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase();
 
 export interface Renamed {
   phanLoai: string;
   /** Template fields to fill when the feature has no value yet (labels of their domain, or plain values). */
-  set?: Record<string, { domain?: string; value: string | number }>;
+  set?: Record<string, { domain?: string | string[]; value: string | number }>;
+}
+
+/** The code of `value` in the first of `domain` the geodatabase has (HienTrang and QuyHoach name some domains apart). */
+export function setValue(db: string, v: { domain?: string | string[]; value: string | number }): string | number | null {
+  if (!v.domain) return v.value;
+  for (const d of Array.isArray(v.domain) ? v.domain : [v.domain]) {
+    const c = domainCode(db, d, String(v.value));
+    if (c !== null) return c;
+  }
+  return null;
+}
+
+/** A building's kind as a label of CongTrinhKienTruc (a stated kind wins, any other building is "Công trình xây dựng"). */
+export function buildingName(label: string): (typeof BUILDING_NAMES)[number] {
+  const t = fold(label).trim();
+  const own = BUILDING_NAMES.find((n) => fold(n) === t);
+  if (own) return own;
+  if (/ban ?kien ?co|(?<![a-z])bkc(?![a-z])/.test(t)) return 'Nhà bán kiên cố';
+  if (/kien ?co|(?<![a-z])kc(?![a-z])/.test(t)) return 'Nhà kiên cố';
+  if (/nha ?tam(?![a-z])|^(tam|nhat)$/.test(t)) return 'Nhà tạm';
+  const grade = /cap ?(iv|i{1,3}|[1-4])(?![a-z0-9])/.exec(t)?.[1];
+  if (grade) return `Công trình cấp ${{ i: 1, ii: 2, iii: 3, iv: 4 }[grade] ?? grade}` as (typeof BUILDING_NAMES)[number];
+  return 'Công trình xây dựng';
+}
+
+function lightName(label: string): (typeof LIGHT_NAMES)[number] {
+  const t = fold(label);
+  const own = LIGHT_NAMES.find((n) => fold(n) === t.trim());
+  if (own) return own;
+  if (/tu ?dien/.test(t)) return 'Tủ điện chiếu sáng';
+  if (/ket hop/.test(t)) return 'Đèn chiếu sáng kết hợp';
+  if (/ba phia/.test(t)) return 'Đèn ba phía';
+  if (/hai phia/.test(t)) return 'Đèn hai phía';
+  if (/mot phia/.test(t)) return 'Đèn một phía';
+  return 'Đèn điện chiếu sáng';
+}
+
+/**
+ * Point/area works whose phanLoai the app used to write in its own words ("Công trình cấp nước", "Hố ga thoát nước thải",
+ * "Trạm BTS"…): named by a label of the domain of their loaiCongTrinh. A label of the domain is kept; other labels are
+ * told by their words, else the class's general entry.
+ */
+const DOMAIN_NAMED: Record<string, { domain: string; rules: [RegExp, string][]; fallback: string }> = {
+  CongtrinhCapNuocPCCC_P: {
+    domain: 'LoaiCongTrinhCapNuocPCCC',
+    rules: [
+      [/cuu hoa|pccc|tru ?hoa/, 'Trụ cứu hỏa'],
+      [/nha may/, 'Nhà máy nước'],
+      [/tang ap/, 'Trạm bơm tăng áp'],
+      [/tram bom/, 'Trạm bơm'],
+      [/dai nuoc|thap nuoc|be chua|(?<![a-z])be(?![a-z])/, 'Đài nước, bể chứa nước'],
+      [/gieng/, 'Giếng nước'],
+      [/(?<![a-z])van(?![a-z])/, 'Van'],
+    ],
+    fallback: 'Trạm cấp nước',
+  },
+  CongTrinhTNTvaVSMT_P: {
+    domain: 'CongTrinhTNTVSMTNghiaTrang',
+    rules: [
+      [/ho ga/, 'Hố ga'],
+      [/gieng tham/, 'Giếng thăm'],
+      [/xu ly nuoc thai|xlnt/, 'Trạm xử lý nước thải'],
+      [/tram bom/, 'Trạm bơm'],
+      [/mieng xa|cua xa/, 'Miệng xả'],
+      [/rac|ctr|chat thai ran/, 'Điểm tập trung chất thải rắn'],
+    ],
+    fallback: '',
+  },
+  CongTrinhThongTin_P: {
+    domain: 'CongTrinhThongTinLienLac',
+    rules: [
+      [/bts|thu phat|phat song|(?<![a-z])cot(?![a-z])|anten|angten/, 'Trạm thu phát sóng'],
+      [/buu dien|buu cuc/, 'Bưu điện, bưu cục'],
+      [/tong dai/, 'Tổng đài bưu điện'],
+      [/tu cap/, 'Tủ cáp phân phối'],
+      [/be cap|ho ga/, 'Hố ga, bể cáp'],
+    ],
+    fallback: 'Trạm thông tin',
+  },
+};
+DOMAIN_NAMED.CongtrinhCapNuocPCCC_A = DOMAIN_NAMED.CongtrinhCapNuocPCCC_P;
+DOMAIN_NAMED.CongTrinhThongTin_A = DOMAIN_NAMED.CongTrinhThongTin_P;
+
+function domainNamed(cls: string, label: string): Renamed | null {
+  const d = DOMAIN_NAMED[cls];
+  if (!d) return null;
+  const t = fold(label).trim();
+  const labels = domainLabels(d.domain);
+  const name = labels.find((n) => fold(n) === t) ?? d.rules.find(([re]) => re.test(t))?.[1] ?? d.fallback;
+  if (!name) return null;
+  return { phanLoai: name, set: { loaiCongTrinh: { domain: d.domain, value: name } } };
 }
 
 function kv(label: string): number | null {
@@ -125,6 +235,25 @@ export function muc8Name(cls: string, label: string, attrs: Record<string, strin
       if (/sat|thep|\bgo\b|khi|treo/.test(t)) return null;
       if (!/cau|cong/.test(t)) return null;
       return { phanLoai: 'Cầu bê tông', set: { loaiCongTrinh: { domain: 'CongTrinhGiaoThong', value: 'Cầu' } } };
+    case 'CongTrinh_A': {
+      const name = buildingName(label);
+      return { phanLoai: name, set: { loaiCongTrinhKT: { domain: 'CongTrinhKienTruc', value: name } } };
+    }
+    case 'CongTrinhChieuSang_P': {
+      const name = lightName(label);
+      return { phanLoai: name, set: { loaiCongTrinh: { domain: ['CongTrinhChieuSang', 'CongTrinhCS'], value: name } } };
+    }
+    case 'MangLuoiChieuSang_L':
+      return {
+        phanLoai: 'Đường điện chiếu sáng',
+        set: { loaiDuongDay: { domain: 'LoaiDuongDayCS', value: 'Tuyến điện chiếu sáng' }, viTri: { domain: 'ViTri', value: underground ? 'Ngầm' : 'Nổi' } },
+      };
+    case 'CongtrinhCapNuocPCCC_P':
+    case 'CongtrinhCapNuocPCCC_A':
+    case 'CongTrinhTNTvaVSMT_P':
+    case 'CongTrinhThongTin_P':
+    case 'CongTrinhThongTin_A':
+      return domainNamed(cls, label);
     case 'CongTrinhCBKT_P':
       if (!/ho ga|gieng thu/.test(t)) return null;
       return { phanLoai: 'Giếng thu', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Giếng thu' } } };
@@ -144,9 +273,11 @@ export function infraNames(classes: ClassData[]): number {
     for (const f of c.features) {
       const label = f.phanLoai ?? '';
       const r = muc8Name(c.cls, label, f.attrs);
-      if (!r || r.phanLoai === label) continue;
+      if (!r) continue;
+      // The template fields the name stands for, also when the label already is the name (loaiCongTrinhKT…).
       applySet(c.db, f, r);
-      if (label && !f.ghiChu) f.ghiChu = label;
+      if (r.phanLoai === label) continue;
+      if (label && !f.ghiChu && !OWN_LABELS.has(label)) f.ghiChu = label;
       f.phanLoai = r.phanLoai;
       to.set(label, r.phanLoai);
       renamed++;
@@ -156,10 +287,13 @@ export function infraNames(classes: ClassData[]): number {
   return renamed;
 }
 
+/** Labels the app itself used to write (old saved layer maps): renamed without keeping them in ghiChu. */
+export const OWN_LABELS: ReadonlySet<string> = new Set(['Nhà, công trình', 'Đèn chiếu sáng', 'Chiếu sáng', 'Công trình cấp nước', 'Hố ga thoát nước thải', 'Trạm BTS', 'Bưu điện', 'Công trình thông tin']);
+
 export function applySet(db: string, f: GisFeature, r: Renamed) {
   for (const [field, v] of Object.entries(r.set ?? {})) {
     if (f.attrs?.[field] !== undefined) continue;
-    const value = v.domain ? domainCode(db, v.domain, String(v.value)) : v.value;
+    const value = setValue(db, v);
     if (value === null || value === undefined) continue;
     f.attrs = { ...f.attrs, [field]: value };
   }
@@ -181,7 +315,7 @@ export function renameStyles(styles: CategoryStyle[], to: Map<string, string>): 
 
 /**
  * phanLoai against the legend of Phụ lục I, as /kiem-tra reports it and Chuẩn hóa TT16 fixes it. `ok` = the class has
- * no rule or the value is a legend name; otherwise `to` is the name to write (null = no name can be told from the
+ * no rule or the value is a legend name (`to` then only for its template fields); otherwise `to` is the name to write (null = no name can be told from the
  * value: a land use the Mục has no symbol for, or no Mục known). `landSection` = the Mục of the land-use legend.
  */
 export function catalogCheck(cls: string, value: string, landSection: number | null): { ok: boolean; to: Renamed | null } {
@@ -194,7 +328,8 @@ export function catalogCheck(cls: string, value: string, landSection: number | n
   }
   const r = muc8Name(cls, v);
   if (!r) return { ok: true, to: null };
-  return r.phanLoai === v ? { ok: true, to: null } : { ok: false, to: r };
+  // ok: `to` still carries the template fields the name stands for (filled by Chuẩn hóa TT16 when empty).
+  return r.phanLoai === v ? { ok: true, to: r } : { ok: false, to: r };
 }
 
 /** The Mục whose land-use legend names most of these labels (Chuẩn hóa TT16 of a geodatabase: no drawing, no colours). */

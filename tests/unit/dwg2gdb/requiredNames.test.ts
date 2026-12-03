@@ -91,7 +91,48 @@ describe('phanLoai of infrastructure = the names of Phụ lục I, Mục 8', () 
     expect(muc8Name('MangLuoiGiaoThongDuongBo_L', 'Lòng đường')?.phanLoai).toBe('Lòng đường');
     expect(muc8Name('CongTrinhGiaoThong_L', 'GT cau cong HT')?.phanLoai).toBe('Cầu bê tông');
     expect(muc8Name('CongTrinhGiaoThong_L', 'Cầu sắt')).toBeNull();
-    expect(muc8Name('CongtrinhCapNuocPCCC_P', 'Trụ cứu hỏa')).toBeNull();
+    expect(muc8Name('CongtrinhCapNuocPCCC_P', 'Trụ cứu hỏa')?.phanLoai).toBe('Trụ cứu hỏa');
+    expect(muc8Name('CongtrinhCapNuocPCCC_P', 'Công trình cấp nước')?.phanLoai).toBe('Trạm cấp nước');
+    expect(muc8Name('CongTrinhTNTvaVSMT_P', 'Hố ga thoát nước thải')).toMatchObject({ phanLoai: 'Hố ga', set: { loaiCongTrinh: { value: 'Hố ga' } } });
+    expect(muc8Name('CongTrinhThongTin_P', 'Trạm BTS')?.phanLoai).toBe('Trạm thu phát sóng');
+    expect(muc8Name('CongTrinhTNTvaVSMT_P', 'Nhà vệ sinh công cộng')?.phanLoai).toBe('Nhà vệ sinh công cộng');
+  });
+
+  it('buildings and lights take the names of their template domain (CongTrinhKienTruc, CongTrinhChieuSang)', () => {
+    expect(muc8Name('CongTrinh_A', 'Nhà, công trình')).toMatchObject({ phanLoai: 'Công trình xây dựng', set: { loaiCongTrinhKT: { value: 'Công trình xây dựng' } } });
+    expect(muc8Name('CongTrinh_A', 'NHA_BKC')?.phanLoai).toBe('Nhà bán kiên cố');
+    expect(muc8Name('CongTrinh_A', 'Nhà kiên cố')?.phanLoai).toBe('Nhà kiên cố');
+    expect(muc8Name('CongTrinh_A', 'nha tam')?.phanLoai).toBe('Nhà tạm');
+    expect(muc8Name('CongTrinh_A', 'Công trình cấp III')?.phanLoai).toBe('Công trình cấp 3');
+    // "trung tâm" is not a temporary house
+    expect(muc8Name('CongTrinh_A', 'Trung tâm văn hóa')?.phanLoai).toBe('Công trình xây dựng');
+    expect(muc8Name('CongTrinhChieuSang_P', 'Đèn chiếu sáng')?.phanLoai).toBe('Đèn điện chiếu sáng');
+    expect(muc8Name('CongTrinhChieuSang_P', 'Đèn hai phía')?.phanLoai).toBe('Đèn hai phía');
+    expect(muc8Name('MangLuoiChieuSang_L', 'Chiếu sáng')?.phanLoai).toBe('Đường điện chiếu sáng');
+  });
+
+  it('a building already named right still gets loaiCongTrinhKT; the old label the app wrote is not kept in ghiChu', () => {
+    const c: ClassData = {
+      target: 'QuyHoach/QuyHoachKhongGianKienTrucCanhQuan/CongTrinh_A' as ClassData['target'],
+      db: 'QuyHoach',
+      dataset: 'QuyHoachKhongGianKienTrucCanhQuan',
+      cls: 'CongTrinh_A',
+      geom: 'A',
+      features: [
+        { geometry: { type: 'MultiPolygon', coordinates: [[[[0, 0], [5, 0], [5, 5], [0, 0]]]] }, tenDoiTuong: null, phanLoai: 'Nhà, công trình', ghiChu: null },
+        { geometry: { type: 'MultiPolygon', coordinates: [[[[9, 0], [15, 0], [15, 5], [9, 0]]]] }, tenDoiTuong: null, phanLoai: 'Nhà kiên cố', ghiChu: null },
+      ],
+      styles: [
+        { phanLoai: 'Nhà, công trình', color: '#ff0000', hatch: null, count: 1 },
+        { phanLoai: 'Nhà kiên cố', color: '#ff0000', hatch: null, count: 1 },
+      ],
+    };
+    expect(infraNames([c])).toBe(1);
+    expect(c.features.map((f) => [f.phanLoai, f.ghiChu, f.attrs?.loaiCongTrinhKT])).toEqual([
+      ['Công trình xây dựng', null, '1'],
+      ['Nhà kiên cố', null, '7'],
+    ]);
+    expect(c.styles.map((s) => s.phanLoai).sort()).toEqual(['Công trình xây dựng', 'Nhà kiên cố']);
   });
 
   it('renames features and categories, filling the domain codes and moving the old label to ghiChu', () => {

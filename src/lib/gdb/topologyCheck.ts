@@ -6,7 +6,7 @@
 // Pure (no DOM): runs in the workers and in Node.
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
-import { catalogCheck, landSectionOf } from '@/lib/dwg2gdb/infraNames';
+import { catalogCheck, landSectionOf, OWN_LABELS, setValue } from '@/lib/dwg2gdb/infraNames';
 import { defaultTenDoiTuong } from '@/lib/dwg2gdb/plan';
 import { repairVietnamese } from '@/lib/text/repair';
 import { auditNote, auditTopology, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
@@ -14,7 +14,6 @@ import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './c
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
 import type { GdbValue } from './filegdb';
 import { sameSr } from './normalize';
-import { domainCode } from './tt16Schema';
 import { decodeShape, groupRings } from './shape';
 
 const text = (v: unknown) => (v == null || v === '' ? null : String(v));
@@ -43,6 +42,7 @@ function fixAttributes(meta: GdbClass, row: Record<string, GdbValue> | undefined
   const field = (name: string) => meta.fields.find((fd) => fd.name.toLowerCase() === name.toLowerCase());
   const kind = field('phanLoai');
   let renamed = false;
+  let filled = false;
   if (kind && kind.type === 'string') {
     const old = String(out[kind.name] ?? '').trim();
     const to = catalogCheck(meta.name, old, landSection);
@@ -50,17 +50,19 @@ function fixAttributes(meta: GdbClass, row: Record<string, GdbValue> | undefined
       out[kind.name] = to.to.phanLoai;
       renamed = true;
       const note = field('ghiChu');
-      if (note && note.type === 'string' && !String(out[note.name] ?? '').trim()) out[note.name] = old.slice(0, note.length || 250);
-      for (const [name, v] of Object.entries(to.to.set ?? {})) {
-        const fd = field(name);
-        if (!fd || (out[fd.name] !== null && out[fd.name] !== undefined && String(out[fd.name]).trim() !== '')) continue;
-        const value = v.domain ? domainCode(db, v.domain, String(v.value)) : v.value;
-        if (value === null || value === undefined) continue;
-        out[fd.name] = fd.type === 'string' ? String(value) : Number(value);
-      }
+      if (note && note.type === 'string' && !String(out[note.name] ?? '').trim() && !OWN_LABELS.has(old)) out[note.name] = old.slice(0, note.length || 250);
+    }
+    // The template fields the name stands for (loaiCongTrinhKT of a building…), also when the name was already right.
+    for (const [name, v] of Object.entries(to.to?.set ?? {})) {
+      const fd = field(name);
+      if (!fd || (out[fd.name] !== null && out[fd.name] !== undefined && String(out[fd.name]).trim() !== '')) continue;
+      const value = setValue(db, v);
+      if (value === null || value === undefined) continue;
+      out[fd.name] = fd.type === 'string' ? String(value).slice(0, fd.length || 255) : Number(value);
+      filled = true;
     }
   }
-  if (!font && !renamed) return null;
+  if (!font && !renamed && !filled) return null;
   const p = kind ? out[kind.name] : null;
   return { row: out, phanLoai: typeof p === 'string' && p.trim() ? p.trim() : null, font, renamed };
 }

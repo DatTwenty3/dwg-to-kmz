@@ -247,7 +247,7 @@ function roads(c: string, kind: GeomKind, p: string): Pick {
 function power(c: string, kind: GeomKind): Pick {
   if (!/dien|kv|^ee|^e$|^e\d|cdtuyen|tuyen\d|trungthe|hathe|caothe|tba|bienap|tramdien|dientram|chieusang|denduong|^den|^htktcd/.test(c)) return null;
   const v = kv(c);
-  if (/chieusang|denduong|^den/.test(c)) return kind === 'L' ? { theme: 'dien', cls: 'MangLuoiChieuSang_L', phanLoai: 'Chiếu sáng' } : kind === 'T' ? null : { theme: 'dien', cls: 'CongTrinhChieuSang_P', phanLoai: 'Đèn chiếu sáng' };
+  if (/chieusang|denduong|^den/.test(c)) return kind === 'L' ? { theme: 'dien', cls: 'MangLuoiChieuSang_L', phanLoai: 'Đường điện chiếu sáng' } : kind === 'T' ? null : { theme: 'dien', cls: 'CongTrinhChieuSang_P', phanLoai: 'Đèn điện chiếu sáng' };
   if (/tba|bienap|tram/.test(c)) {
     if (kind === 'A' || kind === 'P') return { theme: 'dien', cls: 'CongTrinhCapDien_P', phanLoai: v ? `Trạm biến áp ${v} kV` : 'Trạm biến áp' };
     return null; // outline of the symbol
@@ -260,7 +260,7 @@ function water(c: string, kind: GeomKind, p: string): Pick {
   if (!/capnuoc|^cn|ongnuoc|ong(d|phi)?\d|tuyenong|nuocsach|nhamaynuoc|tramcapnuoc|tramnuoc|pccc|cuuhoa|hong|tru(cuu)?hoa|daunoi|thapnuoc|nuoc$/.test(c)) return null;
   if (/pccc|cuuhoa|truhoa|hongcuuhoa/.test(c)) return kind === 'L' ? null : { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_P', phanLoai: 'Trụ cứu hỏa' };
   if (/daunoi/.test(c)) return kind === 'L' ? null : { theme: 'nuoc', cls: 'DiemDauNoi_P', phanLoai: 'Điểm đấu nối' };
-  if (/nhamay|tram|thap|be$|xuly/.test(c)) return kind === 'A' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_A', phanLoai: 'Công trình cấp nước' } : kind === 'P' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_P', phanLoai: 'Công trình cấp nước' } : null;
+  if (/nhamay|tram|thap|be$|xuly/.test(c)) return kind === 'A' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_A', phanLoai: 'Trạm cấp nước' } : kind === 'P' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_P', phanLoai: 'Trạm cấp nước' } : null;
   if (/phanvung/.test(c)) return kind === 'A' ? { theme: 'nuoc', cls: 'PhanVungCapNuoc_A', phanLoai: p } : null;
   return kind === 'L' ? { theme: 'nuoc', cls: 'MangLuoiCapNuoc_L', phanLoai: 'Đường ống cấp nước' } : null;
 }
@@ -277,7 +277,7 @@ function drainage(c: string, kind: GeomKind, p: string, defaultMua: boolean): Pi
   if (!thai && !mua && !/thoatnuoc|^tn|cong(thoat|tron|hop|d\d)|muong|ranh|luuvuc|phanluu|huongthoat|xuly|chatthai|rac|hoga/.test(c)) return null;
   if (/hoga|giengthu|gietthu|ganuoc/.test(c)) {
     if (kind === 'L' || kind === 'T') return null;
-    return thai ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Hố ga thoát nước thải' } : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Hố ga thoát nước mưa' };
+    return thai ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Hố ga' } : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Hố ga thoát nước mưa' };
   }
   if (/luuvuc/.test(c)) return kind === 'A' ? { theme: 'cbkt', cls: 'PhanVungLuuVuc_A', phanLoai: p } : null;
   if (/chatthai|rac|xulyrac/.test(c)) return kind === 'L' || kind === 'T' ? null : { theme: 'tnt', cls: kind === 'A' ? 'CongTrinhTNTvaVSMT_A' : 'CongTrinhTNTvaVSMT_P', phanLoai: 'Khu xử lý chất thải rắn' };
@@ -291,7 +291,7 @@ function drainage(c: string, kind: GeomKind, p: string, defaultMua: boolean): Pi
 
 function telecom(c: string, kind: GeomKind): Pick {
   if (!/ttll|thongtin|vienthong|capquang|cap(tt|thongtin)|bts|buudien|tongdai|tramthu|cotang|cot(tt|anten)|internet/.test(c)) return null;
-  if (/bts|buudien|tongdai|tram|cot|congtrinh/.test(c)) return kind === 'L' || kind === 'T' ? null : { theme: 'ttll', cls: kind === 'A' ? 'CongTrinhThongTin_A' : 'CongTrinhThongTin_P', phanLoai: /bts|cot/.test(c) ? 'Trạm BTS' : /buudien/.test(c) ? 'Bưu điện' : 'Công trình thông tin' };
+  if (/bts|buudien|tongdai|tram|cot|congtrinh/.test(c)) return kind === 'L' || kind === 'T' ? null : { theme: 'ttll', cls: kind === 'A' ? 'CongTrinhThongTin_A' : 'CongTrinhThongTin_P', phanLoai: /bts|cot/.test(c) ? 'Trạm thu phát sóng' : /buudien/.test(c) ? 'Bưu điện, bưu cục' : 'Trạm thông tin' };
   return kind === 'L' ? { theme: 'ttll', cls: 'MangLuoiCapThongTin_L', phanLoai: 'Tuyến cáp thông tin' } : null;
 }
 
@@ -357,7 +357,7 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
   if (/^nengiaithua/.test(c)) return none('Nền giải thửa của bản vẽ đã chuẩn hóa — không thuộc đồ án');
   if (/^bvvienthua/.test(c)) return none('Viền thửa/lô của bản vẽ đã chuẩn hóa — vùng đã lấy từ hatch');
   if (/^ktcq(nha|congtrinh)/.test(c) && (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)))
-    return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bankienco|bkc/.test(c) ? 'Nhà bán kiên cố' : /kienco/.test(c) ? 'Nhà kiên cố' : /tam/.test(c) ? 'Nhà tạm' : 'Nhà, công trình' }, 'Nhà / công trình (layer KTCQ_… của bản vẽ đã chuẩn hóa)');
+    return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bankienco|bkc/.test(c) ? 'Nhà bán kiên cố' : /kienco/.test(c) ? 'Nhà kiên cố' : /tam/.test(c) ? 'Nhà tạm' : 'Công trình xây dựng' }, 'Nhà / công trình (layer KTCQ_… của bản vẽ đã chuẩn hóa)');
   if (/nenbetong|kebetong/.test(c)) return none('Sân / nền / kè bê tông (hình khép kín nhỏ) — không phải đường');
 
   // Layers of a cleaned drawing name the network they belong to (HTKT_<CD|CN|TN|TTLL>_…): that wins over the words in the
@@ -386,7 +386,7 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
     const outlineOnly = kind === 'L' && !facts.layerHasPolygons && !!tt16LandUse(c) && !/^ht/.test(c);
     if (kind === 'A' || outlineOnly || (kind === 'L' && !facts.layerHasPolygons && (facts.closedShare ?? 0) >= 0.8)) {
       if (/nha|bkc|kientruc|congtrinh|nhaxay/.test(c) && !/nhavanhoa|nhatho|nhatang/.test(c))
-        return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bkc/.test(c) ? 'Nhà bán kiên cố' : /kc|kiencuo/.test(c) ? 'Nhà kiên cố' : 'Nhà, công trình' }, 'Nhà / công trình');
+        return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bkc/.test(c) ? 'Nhà bán kiên cố' : /kc|kiencuo/.test(c) ? 'Nhà kiên cố' : 'Công trình xây dựng' }, 'Nhà / công trình');
       if (/phankhu/.test(c) && !hien) return at({ theme: 'sdd', cls: 'PhanKhuQuyHoach_A', phanLoai: p }, 'Phân khu');
       const lu = layerLandUse(c);
       if (lu) return at({ theme: 'sdd', cls: 'ChucNangSuDungDat_A', phanLoai: lu }, 'Loại đất nhận ra từ tên layer');
@@ -423,7 +423,7 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
                 ? [power, water, (cc, k, pp) => drainage(cc, k, pp, true), telecom, roads]
                 : [];
   if (roleId === 'ht-htkt' && /^nha|bkc|congtrinh/.test(c) && !/nhavanhoa|nhatho|nhatang/.test(c)) {
-    if (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)) return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bkc/.test(c) ? 'Nhà bán kiên cố' : /kc/.test(c) ? 'Nhà kiên cố' : /tam|^nhat$/.test(c) ? 'Nhà tạm' : 'Nhà, công trình' }, 'Nhà / công trình');
+    if (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)) return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bkc/.test(c) ? 'Nhà bán kiên cố' : /kc/.test(c) ? 'Nhà kiên cố' : /tam|^nhat$/.test(c) ? 'Nhà tạm' : 'Công trình xây dựng' }, 'Nhà / công trình');
     return none('Ký hiệu / chữ của nhà');
   }
   for (const t of tries) {

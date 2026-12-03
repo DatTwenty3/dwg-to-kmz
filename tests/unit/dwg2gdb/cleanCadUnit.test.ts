@@ -71,7 +71,7 @@ describe('boundary of an MTEXT inside a land-use hatch', () => {
   });
   it('leaves a house or a bridge drawn as a rectangle with its name inside (not a land-use row)', () => {
     const house: CadEntity = { ...box, layer: 'NHA_BKC', color: '#aa5500' };
-    const m = new Map([...mapping, [rowKey('a', 'NHA_BKC', 'A'), { target: 'HienTrang/CongTrinh/CongTrinh_A', phanLoai: 'Nhà, công trình' }], [rowKey('a', 'NHA_BKC', 'A', 'caa5500'), { target: 'HienTrang/CongTrinh/CongTrinh_A', phanLoai: 'Nhà, công trình' }]]);
+    const m = new Map([...mapping, [rowKey('a', 'NHA_BKC', 'A'), { target: 'HienTrang/CongTrinh/CongTrinh_A', phanLoai: 'Công trình xây dựng' }], [rowKey('a', 'NHA_BKC', 'A', 'caa5500'), { target: 'HienTrang/CongTrinh/CongTrinh_A', phanLoai: 'Công trình xây dựng' }]]);
     const entities = [parcel, house, label];
     const r = cleanDocument([{ id: 'a', name: 'a.dwg', doc: { units: 'm', crs: null, layers: [], entities, bbox: [[0, 0], [400, 300]], warnings: [] }, inside: new Uint8Array(3).fill(1), role: 'qh-sdd', color: { role: 'qh-sdd', section: 7, hexCounts: new Map() } as never }], m, null);
     expect(r.doc.entities.some((e) => e.layer === 'KHUNG_Nhan_Ten')).toBe(false);

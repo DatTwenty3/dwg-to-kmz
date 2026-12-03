@@ -157,6 +157,35 @@ function domainNamed(cls: string, label: string): Renamed | null {
   return { phanLoai: name, set: { loaiCongTrinh: { domain: d.domain, value: name } } };
 }
 
+/**
+ * TenDonViHanhChinh_P: the names of Phụ lục I, Mục 1 "TÊN ĐỊA DANH" (layer BV_Ten_Diadanh) — hosoquyhoach.gis.vn reported
+ * "Ấp". The unit word the drawing used ("Ấp", "Xã") goes to ghiChu; huyện has no entry since 2025 and keeps its label.
+ */
+export const PLACE_NAMES = ['Tên quốc gia', 'Tên tỉnh', 'Tên thành phố trực thuộc TW', 'Tên xã, phường, đặc khu', 'Tên thôn, xóm, ấp, bản'] as const;
+
+function placeName(label: string, name = ''): Renamed | null {
+  let t = fold(label).trim();
+  // A label that is not a unit word (a mapped text layer: "Tên đơn vị hành chính"): the first word of the name says it.
+  if (!PLACE_NAMES.some((n) => fold(n) === t) && !/^(ap|khom|thon|xom|ban|to dan pho|khu pho|lang|buon|phum|soc|xa|phuong|thi tran|dac khu|tinh)$/.test(t)) {
+    const n = fold(name).trim();
+    const m = /^(to dan pho|khu pho|thi tran|dac khu|ap|khom|thon|xom|ban|xa|phuong|tinh)(?![a-z])/.exec(n) ?? (/^x\./.test(n) ? ['xa', 'xa'] : /^p\./.test(n) ? ['phuong', 'phuong'] : null);
+    if (m) t = m[1];
+  }
+  const own = PLACE_NAMES.find((n) => fold(n) === t);
+  const level = (name: string) => (name === 'Tên xã, phường, đặc khu' ? 'Cấp xã' : name === 'Tên tỉnh' || name === 'Tên thành phố trực thuộc TW' ? 'Cấp tỉnh' : null);
+  const named = (name: (typeof PLACE_NAMES)[number]): Renamed => {
+    const l = level(name);
+    return { phanLoai: name, set: l ? { loaiTenDVHC: { domain: 'LoaiTenDVHC', value: l } } : undefined };
+  };
+  if (own) return named(own);
+  if (/^(ap|khom|thon|xom|ban|to dan pho|khu pho|lang|buon|phum|soc)$/.test(t)) return named('Tên thôn, xóm, ấp, bản');
+  if (/^(xa|phuong|thi tran|dac khu)$/.test(t)) return named('Tên xã, phường, đặc khu');
+  if (/^thanh pho truc thuoc (tw|trung uong)$/.test(t)) return named('Tên thành phố trực thuộc TW');
+  if (/^tinh$/.test(t)) return named('Tên tỉnh');
+  if (/^(quoc gia|nuoc)$/.test(t)) return named('Tên quốc gia');
+  return null;
+}
+
 function kv(label: string): number | null {
   const m = /(\d+(?:[.,]\d+)?)\s*kv/.exec(fold(label));
   return m ? Number(m[1].replace(',', '.')) : null;
@@ -254,6 +283,8 @@ export function muc8Name(cls: string, label: string, attrs: Record<string, strin
     case 'CongTrinhThongTin_P':
     case 'CongTrinhThongTin_A':
       return domainNamed(cls, label);
+    case 'TenDonViHanhChinh_P':
+      return placeName(label, String(attrs.tenDoiTuong ?? ''));
     case 'CongTrinhCBKT_P':
       if (!/ho ga|gieng thu/.test(t)) return null;
       return { phanLoai: 'Giếng thu', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Giếng thu' } } };
@@ -272,7 +303,7 @@ export function infraNames(classes: ClassData[]): number {
     const to = new Map<string, string>();
     for (const f of c.features) {
       const label = f.phanLoai ?? '';
-      const r = muc8Name(c.cls, label, f.attrs);
+      const r = muc8Name(c.cls, label, f.tenDoiTuong ? { ...f.attrs, tenDoiTuong: f.tenDoiTuong } : f.attrs);
       if (!r) continue;
       // The template fields the name stands for, also when the label already is the name (loaiCongTrinhKT…).
       applySet(c.db, f, r);

@@ -363,9 +363,10 @@ describe('administrative unit names', () => {
     const d = doc([text('TEXT', 'ẤP TRÀ SẤT', [X0 + 10, Y0 + 10], 5), text('G-CHU', 'ẤP TRÀ SẤT', [X0 + 900, Y0 + 900], 9), text('G-CHU', 'ẤP CHỢ', [X0 + 50, Y0 + 50])]);
     const built = buildFeatures([{ id: 'a', name: 'a.dwg', doc: d, inside: new Uint8Array(3).fill(1) }], new Map(), { boundary: null, sourceInGhiChu: false });
     const c = built.classes.find((x) => x.cls === 'TenDonViHanhChinh_P')!;
-    expect(c.features.map((f) => [f.tenDoiTuong, f.phanLoai, f.geometry.type === 'Point' ? f.geometry.coordinates : null])).toEqual([
-      ['ẤP TRÀ SẤT', 'Ấp', [X0 + 900, Y0 + 900]],
-      ['ẤP CHỢ', 'Ấp', [X0 + 50, Y0 + 50]],
+    // phanLoai = the TÊN ĐỊA DANH entry of Phụ lục I, Mục 1; the unit word stays in ghiChu.
+    expect(c.features.map((f) => [f.tenDoiTuong, f.phanLoai, f.ghiChu, f.geometry.type === 'Point' ? f.geometry.coordinates : null])).toEqual([
+      ['ẤP TRÀ SẤT', 'Tên thôn, xóm, ấp, bản', 'Ấp', [X0 + 900, Y0 + 900]],
+      ['ẤP CHỢ', 'Tên thôn, xóm, ấp, bản', 'Ấp', [X0 + 50, Y0 + 50]],
     ]);
   });
 });

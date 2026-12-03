@@ -33,6 +33,7 @@ describe('phanLoai against Phụ lục I', () => {
     expect(catalogCheck('CongTrinhCapDien_P', 'Trạm 110KV', null).ok).toBe(true);
     expect(catalogCheck('CongTrinh_A', 'Nhà, công trình', null)).toMatchObject({ ok: false, to: { phanLoai: 'Công trình xây dựng' } });
     expect(catalogCheck('CongTrinh_A', 'Nhà bán kiên cố', null).ok).toBe(true);
+    expect(catalogCheck('TenDonViHanhChinh_P', 'Ấp', null).to?.phanLoai).toBe('Tên thôn, xóm, ấp, bản');
     // A class without a rule keeps any label.
     expect(catalogCheck('RanhGioiQuyHoach_A', 'Ranh', null).ok).toBe(true);
   });

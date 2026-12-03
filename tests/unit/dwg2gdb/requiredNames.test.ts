@@ -111,6 +111,18 @@ describe('phanLoai of infrastructure = the names of Phụ lục I, Mục 8', () 
     expect(muc8Name('MangLuoiChieuSang_L', 'Chiếu sáng')?.phanLoai).toBe('Đường điện chiếu sáng');
   });
 
+  it('administrative unit names take the TÊN ĐỊA DANH entries of Phụ lục I, Mục 1', () => {
+    expect(muc8Name('TenDonViHanhChinh_P', 'Ấp')).toMatchObject({ phanLoai: 'Tên thôn, xóm, ấp, bản' });
+    expect(muc8Name('TenDonViHanhChinh_P', 'Khóm')?.phanLoai).toBe('Tên thôn, xóm, ấp, bản');
+    expect(muc8Name('TenDonViHanhChinh_P', 'Xã')).toMatchObject({ phanLoai: 'Tên xã, phường, đặc khu', set: { loaiTenDVHC: { value: 'Cấp xã' } } });
+    expect(muc8Name('TenDonViHanhChinh_P', 'Phường')?.phanLoai).toBe('Tên xã, phường, đặc khu');
+    expect(muc8Name('TenDonViHanhChinh_P', 'Tên thôn, xóm, ấp, bản')?.phanLoai).toBe('Tên thôn, xóm, ấp, bản');
+    expect(muc8Name('TenDonViHanhChinh_P', 'Huyện')).toBeNull();
+    // A text layer mapped to the class: the name itself tells the level.
+    expect(muc8Name('TenDonViHanhChinh_P', 'Tên đơn vị hành chính', { tenDoiTuong: 'ẤP LONG TRƯỜNG' })?.phanLoai).toBe('Tên thôn, xóm, ấp, bản');
+    expect(muc8Name('TenDonViHanhChinh_P', 'Tên đơn vị hành chính', { tenDoiTuong: 'X. BÌNH PHÚ' })?.phanLoai).toBe('Tên xã, phường, đặc khu');
+  });
+
   it('a building already named right still gets loaiCongTrinhKT; the old label the app wrote is not kept in ghiChu', () => {
     const c: ClassData = {
       target: 'QuyHoach/QuyHoachKhongGianKienTrucCanhQuan/CongTrinh_A' as ClassData['target'],

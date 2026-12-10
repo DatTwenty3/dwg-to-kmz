@@ -182,13 +182,62 @@ export function entityInside(e: CadEntity, mask: RegionMask): boolean {
   }
 }
 
-/** 1 = entity inside the planning area (all ones when there is no boundary). */
+/** 1 = entity inside the planning area (all ones when there is no boundary). The sheet's coordinate grid is never inside. */
 export function insideFlags(doc: CadDocument, boundary: Vec2[] | null): Uint8Array {
   const flags = new Uint8Array(doc.entities.length);
   if (!boundary) return flags.fill(1);
   const mask = new RegionMask(boundary);
   doc.entities.forEach((e, i) => (flags[i] = entityInside(e, mask) ? 1 : 0));
+  for (const i of coordinateGrid(doc, boundary)) flags[i] = 0;
   return flags;
+}
+
+const GRID_MIN_LINES = 3;
+const GRID_MIN_STEP = 100;
+const GRID_TOL = 0.5;
+
+/**
+ * The coordinate grid drawn over the sheet (Ngũ Lạc: layer `H-DUONG`, 9 lines every 2 000 m, with the road edges
+ * of the same layer) — on a road layer it became "Tim đường" and took the names of the roads nearby. A grid line
+ * is straight, exactly along an axis, and runs past the planning area on both sides; the grid is at least three of
+ * them on one layer, a whole number of equal steps apart. Roads stop inside the area, so a planned chessboard of
+ * streets is never taken for it. Returns the entity indexes of the grid lines.
+ */
+export function coordinateGrid(doc: CadDocument, boundary: Vec2[]): number[] {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of boundary) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  const groups = new Map<string, { i: number; at: number }[]>();
+  doc.entities.forEach((e, i) => {
+    if (e.kind !== 'polyline' || e.closed || e.points.length < 2) return;
+    const xs = e.points.map((p) => p[0]), ys = e.points.map((p) => p[1]);
+    const ax = Math.min(...xs), bx = Math.max(...xs), ay = Math.min(...ys), by = Math.max(...ys);
+    // Vertical: one x, crossing the area from below it to above it; horizontal the same way.
+    const dir = bx - ax <= GRID_TOL && ay < y0 && by > y1 ? 'x' : by - ay <= GRID_TOL && ax < x0 && bx > x1 ? 'y' : null;
+    if (!dir) return;
+    const key = `${e.layer}\u0001${dir}`;
+    const at = dir === 'x' ? (ax + bx) / 2 : (ay + by) / 2;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push({ i, at });
+  });
+  const out: number[] = [];
+  for (const lines of groups.values()) {
+    if (lines.length < GRID_MIN_LINES) continue;
+    const at = [...new Set(lines.map((l) => Math.round(l.at / GRID_TOL) * GRID_TOL))].sort((a, b) => a - b);
+    if (at.length < GRID_MIN_LINES) continue;
+    let step = Infinity;
+    for (let k = 1; k < at.length; k++) step = Math.min(step, at[k] - at[k - 1]);
+    if (step < GRID_MIN_STEP) continue;
+    const even = at.every((v) => {
+      const n = (v - at[0]) / step;
+      return Math.abs(n - Math.round(n)) * step <= GRID_TOL * 2;
+    });
+    if (even) out.push(...lines.map((l) => l.i));
+  }
+  return out;
 }
 
 export const KIND_OF: Record<CadEntity['kind'], GeomKind | null> = { polygon: 'A', polyline: 'L', point: 'P', text: 'T', table: null };

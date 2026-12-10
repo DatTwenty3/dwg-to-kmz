@@ -183,6 +183,19 @@ export function getProvince(id: string): Province | undefined {
 }
 
 /** Lowercase, strip diacritics (đ → d), drop "tp."/"tỉnh"/"thành phố" prefixes. */
+/** Diacritics-insensitive form of a text written in a drawing ("TỈNH LỘ 915C" → "tinh lo 915c"): like `foldVietnamese`
+ *  but keeps a leading "tỉnh" / "TP." / "thành phố" — "tỉnh lộ" is a road, not the province prefix of a name. */
+export function foldText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 export function foldVietnamese(s: string): string {
   return s
     .normalize('NFD')

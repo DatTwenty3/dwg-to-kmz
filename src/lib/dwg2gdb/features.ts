@@ -578,15 +578,19 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
     }
   }
   if (united) notes.push(`Hợp ${absorbed + united} vùng cùng loại chồng lên nhau thành ${united} vùng`);
-  // Topology as ArcGIS checks it: valid shapes, inside the boundary, no overlaps / gaps, no doubled lines, line ends that meet.
-  if (o.topology !== false) notes.push(...topologyNotes(fixTopology([...byTarget.values()], o.boundary)));
-  const classes: ClassData[] = [...byTarget.values()]
+  const all: ClassData[] = [...byTarget.values()]
     .filter((c) => c.features.length)
     .map((c) => ({ target: c.target, db: c.db, dataset: c.dataset, cls: c.cls, geom: c.geom, features: c.features, styles: stylesOf(c.tally) }));
-  const renamed = appendixNames(classes);
+  const renamed = appendixNames(all);
   if (renamed) notes.push(`Ghi phanLoai của ${renamed} vùng đất theo tên ký hiệu Phụ lục I của Mục bản vẽ`);
-  const infra = infraNames(classes);
+  const infra = infraNames(all);
   if (infra) notes.push(`Ghi phanLoai của ${infra} đối tượng hạ tầng theo tên ký hiệu Mục 8 Phụ lục I (nhãn cũ chuyển sang ghiChu)`);
+  // Topology as ArcGIS checks it: valid shapes, inside the boundary, no overlaps / gaps, no doubled lines, line ends that meet.
+  // After the renaming: doubled lines are found among lines of the same phanLoai, and two lines drawn over each other on two
+  // layers (HTKT_GT_Duongtinh + HTKT_GT_Timduong) only get the same label ("Đường tỉnh") there — before it they were kept
+  // both, and the check after writing found them (Ngũ Lạc: 347 doubled roads).
+  if (o.topology !== false) notes.push(...topologyNotes(fixTopology(all, o.boundary)));
+  const classes = all.filter((c) => c.features.length);
   return { classes, notes };
 }
 

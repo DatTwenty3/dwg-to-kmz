@@ -1,7 +1,7 @@
 // cleanCad.ts on small synthetic drawings: layers named as Phụ lục I names them, junk dropped, the rest kept.
 import { describe, expect, it } from 'vitest';
-import type { CadDocument, CadEntity } from '@/lib/cad/types';
-import { addTitleBlock, CANONICAL_TITLE, cleanDocument, guessRole, landUseSymbol, pascalAscii, rowKey } from '@/lib/dwg2gdb';
+import type { CadDocument, CadEntity, Vec2 } from '@/lib/cad/types';
+import { addTitleBlock, boundaryLineSample, isLeaderLine, isSheetFrameOnBoundaryLayer, CANONICAL_TITLE, cleanDocument, guessRole, landUseSymbol, pascalAscii, rowKey } from '@/lib/dwg2gdb';
 
 describe('landUseSymbol', () => {
   it('a commune plan (Mục 7) takes the colour of its Mục and the layer name of the Mục that names it with that colour', () => {
@@ -106,6 +106,68 @@ describe('decisions (overrides)', () => {
     ]);
     expect(r.doc.entities.map((e) => e.layer)).toEqual(['HTKT_CD_Duongday22kV']); // GHI CHU: no rule keeps it, nothing says it is content
     expect(r.lines.find((l) => l.from.endsWith('cay_khao_sat_1'))).toMatchObject({ to: null, why: 'cây khảo sát' });
+  });
+
+  it('a decision can pick entities of one colour out of a layer that holds several things (Hàm Giang: BO_DAT)', () => {
+    const coloured = (color: string, y: number): CadEntity => ({ ...line('BO_DAT', y), color });
+    const d = doc([coloured('#ff00ff', 5), coloured('#c0c0c0', 6), coloured('#FF0000', 7)]);
+    const r = cleanDocument([input(d)], new Map(), null, [
+      { layer: 'BO_DAT', kind: 'polyline', ifColor: '#ff00ff', action: 'keep', to: 'NEN_Diahinh_Songho' },
+      { layer: 'BO_DAT', kind: 'polyline', ifColor: '#ff0000', action: 'keep', to: 'NEN_Diahinh_Ranhkhaosat' },
+      { layer: 'BO_DAT', kind: 'polyline', action: 'drop' },
+    ]);
+    expect(r.doc.entities.map((e) => [e.layer, e.color])).toEqual([['NEN_Diahinh_Songho', '#ff00ff'], ['NEN_Diahinh_Ranhkhaosat', '#FF0000']]);
+  });
+
+  it('a leader line from a place out to a label box beyond the area is dropped (Hàm Giang 3.1: BV_Rg_caphuyen, layer 0)', () => {
+    const ring: Vec2[] = [[0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0]];
+    const line = (layer: string, points: Vec2[], width = 0): CadEntity => ({ kind: 'polyline', layer, color: '#ffffff', points, closed: false, width });
+    expect(isLeaderLine(line('BV_Rg_caphuyen', [[500, 800], [500, 1600], [800, 1600]]), ring)).toBe(true);
+    expect(isLeaderLine(line('0', [[200, 500], [-600, 500]]), ring)).toBe(true);
+    expect(isLeaderLine(line('0', [[200, 500], [700, 500]]), ring)).toBe(false); // both ends inside: a line of the drawing
+    expect(isLeaderLine(line('0', [[200, 500], [-600, 900]]), ring)).toBe(false); // slanting: not a leader
+    // On a boundary layer: a slanting leg then a long square one, both ends inside (Hàm Giang 3.SDD).
+    expect(isLeaderLine(line('BV_Rg_caphuyen', [[100, 100], [300, 300], [300, 800]]), ring)).toBe(true);
+    expect(isLeaderLine(line('BV_Rg_caphuyen', [[100, 100], [300, 300], [600, 250], [900, 420]]), ring)).toBe(false); // a real boundary piece
+    expect(isLeaderLine(line('HTKT_CN_Ongcapnuoc', [[500, 800], [500, 1600]]), ring)).toBe(false); // a pipe leaving the area
+    expect(isLeaderLine(line('0', [[500, 800], [500, 1600]], 12), ring)).toBe(false); // wide: a road
+    const d = doc([line('BV_Rg_caphuyen', [[500, 800], [500, 1600], [800, 1600]])]);
+    expect(cleanDocument([input(d)], new Map(), ring, []).doc.entities.filter((e) => e.layer !== 'BV_Rg_lapquyhoach' && e.layer !== 'BV_Ten_Banve')).toEqual([]);
+  });
+
+  it('a rectangle square to the sheet on a boundary layer is the frame of a table, not a boundary (Hàm Giang: BV_Rg_capxa)', () => {
+    const rect = (layer: string, w: number): CadEntity => ({ kind: 'polyline', layer, color: '#990000', points: [[0, 0], [w, 0], [w, 2000], [0, 2000], [0, 0]], closed: false });
+    expect(isSheetFrameOnBoundaryLayer(rect('BV_Rg_capxa', 1750))).toBe(true);
+    expect(isSheetFrameOnBoundaryLayer(rect('RANH AP', 1750))).toBe(true);
+    const askew: CadEntity = { kind: 'polyline', layer: 'BV_Rg_capxa', color: '#990000', closed: true, points: [[576785, 1066688], [578536, 1066688], [578535, 1064553], [576785, 1064553]] };
+    expect(isSheetFrameOnBoundaryLayer(askew)).toBe(true); // one side 1 m askew over 2,1 km (the real frame)
+    expect(isSheetFrameOnBoundaryLayer(rect('BV_Rg_capxa', 40))).toBe(false); // too small: a symbol
+    expect(isSheetFrameOnBoundaryLayer(rect('KHUNG', 1750))).toBe(false); // not a boundary layer
+    expect(isSheetFrameOnBoundaryLayer(rect('HTKT_GT_Timduong', 431), true)).toBe(true); // outside the area: a legend sample (Hàm Giang 3.1)
+    const skew: CadEntity = { kind: 'polyline', layer: 'BV_Rg_capxa', color: '#990000', points: [[0, 0], [1500, 300], [1200, 2000], [-300, 1700]], closed: true };
+    expect(isSheetFrameOnBoundaryLayer(skew)).toBe(false); // a real boundary is never square to the sheet
+    const d = doc([rect('BV_Rg_capxa', 1750)]);
+    expect(cleanDocument([input(d)], new Map(), null, []).doc.entities).toEqual([]);
+  });
+
+  it('a decision sending survey labels to the base keeps the road names out of it (Hàm Giang: "QL53 (ĐƯỜNG NHỰA)" in BO_DAT)', () => {
+    const text = (t: string, y: number): CadEntity => ({ kind: 'text', layer: 'BO_DAT', color: '#c0c0c0', text: t, position: [10, y], height: 2.5, rotation: 0, hAlign: 'left', vAlign: 'baseline' });
+    const d = doc([text('QL53 (ĐƯỜNG NHỰA)', 10), text('ĐT914 (ĐƯỜNG NHỰA)', 20), text('RUỘNG LÚA', 30), text('DT: 7,52 Km2', 40)]);
+    const r = cleanDocument([input(d)], new Map(), null, [{ layer: 'BO_DAT', kind: 'text', action: 'keep', to: 'NEN_Diahinh_Ghichu' }]);
+    expect(r.doc.entities.map((e) => e.layer)).toEqual(['NEN_Diahinh_Ghichu', 'NEN_Diahinh_Ghichu', 'HTKT_GT_Tenduong', 'HTKT_GT_Tenduong']);
+  });
+
+  it('a map without a boundary of its own draws the shared one with the folder\'s boundary line (Ngũ Lạc: scale 50 → 265 dots instead of 2.477)', () => {
+    const ring: Vec2[] = [[0, 0], [100, 0], [100, 100], [0, 100]];
+    const def = { elements: [{ length: 1 }, { length: -1, text: 'l', textScale: 1 }] };
+    const office: CadEntity = { kind: 'polyline', layer: 'QH_Ranh giới huyện', color: '#ff0000', points: Array.from({ length: 12 }, (_, i) => [i * 8, 0] as Vec2), closed: false, width: 0.5, lineType: 'QH_Ranh giới lập quy hoạch', lineScale: 3 };
+    const sample = boundaryLineSample([{ ...doc([office]), lineTypes: { 'QH_Ranh giới lập quy hoạch': def } }]);
+    expect(sample).toMatchObject({ lineScale: 3, width: 0.5 });
+    const r = cleanDocument([input(doc([line('X', 5)]))], new Map(), ring, [], { boundarySample: sample });
+    expect(r.doc.entities.find((e) => e.layer === 'BV_Rg_lapquyhoach')).toMatchObject({ lineScale: 3, width: 0.5, lineType: 'QH_Ranh giới lập quy hoạch' });
+    expect(r.doc.lineTypes?.['QH_Ranh giới lập quy hoạch']).toEqual(def);
+    // without the folder's sample: the old fallback (no line type defined in this map → plain line)
+    expect(cleanDocument([input(doc([line('X', 5)]))], new Map(), ring).doc.entities.find((e) => e.layer === 'BV_Rg_lapquyhoach')).not.toHaveProperty('lineScale');
   });
 
   it('a power line named by its voltage goes to the 22 kV layer and keeps its line type', () => {

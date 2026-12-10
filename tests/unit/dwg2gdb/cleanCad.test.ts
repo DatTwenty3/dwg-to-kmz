@@ -17,6 +17,7 @@ import {
   addTitleBlock,
   analyzeDrawings,
   buildFeatures,
+  boundaryLineSample,
   cleanDocument,
   colorContexts,
   compactName,
@@ -78,10 +79,12 @@ describe.skipIf(!IN || !existsSync(IN))('Làm sạch bản vẽ theo TT16', () =
     const md = [...head];
     const written: { dxf: string; name: string; role: string }[] = [];
 
+    // The look of the boundary line is the folder's: maps without a boundary of their own draw the shared one with it.
+    const boundarySample = boundaryLineSample(a.drawings.filter((d) => d.included).map((d) => docOf.get(d.id)!.doc));
     for (const m of mains) {
       const group = a.drawings.filter((d) => d.included && (d.id === m.id || d.owner?.id === m.id));
       const inputs = group.map((g) => { const p = docOf.get(g.id)!; return { id: g.id, name: g.name, doc: p.doc, inside: a.inside.get(g.id)!, color: colors.get(g.id), role: g.role }; });
-      const res: CleanResult = cleanDocument(inputs, mapping, a.boundary?.ring ?? null, overrides, { keepBase: process.env.CLEAN_NEN !== '0' });
+      const res: CleanResult = cleanDocument(inputs, mapping, a.boundary?.ring ?? null, overrides, { keepBase: process.env.CLEAN_NEN !== '0', boundarySample });
       const base = safe(m.name);
       const titles = MODE === 'clean' ? addTitleBlock(res.doc, m.role, inputs.flatMap((i) => drawingTexts(i.doc))) : [];
       md.push(`## ${m.name}`, '', `${roleById(m.role).label} · ${group.length} tệp (kể cả xref: ${group.filter((g) => g.owner).map((g) => g.name).join(', ') || 'không'}) · đọc ${fmt(res.totals.read)} đối tượng → ${MODE === 'clean' ? `**giữ ${fmt(res.totals.kept)}**, ` : `đề xuất giữ ${fmt(res.totals.kept)}, `}ngoài ranh ${fmt(res.totals.outside)}, bỏ/gộp ${fmt(res.totals.read - res.totals.kept - res.totals.outside)}.`, '');
@@ -125,7 +128,7 @@ describe.skipIf(!IN || !existsSync(IN))('Làm sạch bản vẽ theo TT16', () =
       if (MODE === 'inventory') {
         md.push('### Layer (theo số đối tượng trong ranh)', '', '| Layer | Loại | Trong ranh / tổng | Màu | Độ rộng | Kiểu nét | Đề xuất của quy tắc |', '|---|---|---:|---|---|---|---|');
         for (const [layer, r] of [...byLayer].sort((x, y) => y[1].inside - x[1].inside).slice(0, 90)) {
-          const w = r.widths.length ? `${Math.min(...r.widths).toFixed(1)}–${Math.max(...r.widths).toFixed(1)}` : '';
+          const w = r.widths.length ? `${r.widths.reduce((a, b) => Math.min(a, b)).toFixed(1)}–${r.widths.reduce((a, b) => Math.max(a, b)).toFixed(1)}` : '';
           md.push(`| ${layer} | ${Object.entries(r.kinds).map(([k, v]) => `${({ polyline: 'L', polygon: 'A', text: 'T', point: 'P', table: 'B' } as Record<string, string>)[k] ?? k}${v}`).join(' ')} | ${fmt(r.inside)} / ${fmt(r.total)} | ${[...r.colors].join(' ')} | ${w} | ${[...r.lt].join(', ')} | ${proposal(layer)} |`);
         }
         md.push('');

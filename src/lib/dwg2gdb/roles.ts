@@ -107,15 +107,37 @@ export const CANONICAL_TITLE: Partial<Record<RoleId, string>> = {
 
 /** Title of a map: the text starting with "BẢN ĐỒ" / "SƠ ĐỒ" (the drawing number line is not a title). */
 export function findTitle(texts: string[]): string | null {
+  // The title block names the map ("TÊN BẢN VẼ: BẢN ĐỒ HIỆN TRẠNG"): it wins over inset maps drawn on the same sheet
+  // ("BẢN ĐỒ KHÔNG ẢNH XÃ …", "BẢN ĐỒ RANH ẤP …" — Ngũ Lạc).
+  for (const t of texts) {
+    for (const line of t.split(/\r?\n|\\P/)) {
+      const m = /^\s*t[eê]n b[aả]n v[eẽ]\s*:\s*(.+)$/i.exec(line.normalize('NFC'));
+      const one = m?.[1].replace(/\s+/g, ' ').trim();
+      if (one && /^(ban do|so do)\b/.test(foldVietnamese(one)) && one.length <= 140) return one;
+    }
+  }
   let best: string | null = null;
+  let bestKind = false;
   for (const t of texts) {
     const one = t.replace(/\s+/g, ' ').trim();
     const f = foldVietnamese(one);
     if (!/^(ban do|so do)\b/.test(f) || one.length > 140) continue;
-    // Prefer the longest title (the one with "ĐẾN NĂM 2050").
-    if (!best || one.length > best.length) best = one;
+    // A title that names a kind of map beats one that does not (an inset "BẢN ĐỒ KHÔNG ẢNH" is longer than
+    // "BẢN ĐỒ HIỆN TRẠNG"); then prefer the longest (the one with "ĐẾN NĂM 2050").
+    const kind = RULES.some(([re]) => re.test(f));
+    if (!best || (kind && !bestKind) || (kind === bestKind && one.length > best.length)) {
+      best = one;
+      bestKind = kind;
+    }
   }
   return best;
+}
+
+/** Target year of a map: the last year of the period it names ("GIAI ĐOẠN TỪ NĂM 2040 - 2050" → 2050). */
+function yearOf(folded: string): number | null {
+  if (!/\b(nam|giai doan|gd)\s*(tu\s*)?(nam\s*)?20\d\d/.test(folded)) return null;
+  const ys = [...folded.matchAll(/(?<!\d)(20[2-9]\d)(?!\d)/g)].map((m) => Number(m[1]));
+  return ys.length ? Math.max(...ys) : null;
 }
 
 /**
@@ -140,8 +162,23 @@ const ABBREV: Record<string, string> = {
   sodovitri: 'so do vi tri',
 };
 
+/** Words offices glue together in file names ("2.HIENTRANGHAMGIANG", "6.BĐINHHUONG-GIAOTHONG"). */
+const GLUED: [RegExp, string][] = [
+  [/bdsdd/g, ' ban do su dung dat '],
+  [/hientrang/g, ' hien trang '],
+  [/dinhhuong/g, ' dinh huong '],
+  [/khonggian/g, ' khong gian '],
+  [/giaothong/g, ' giao thong '],
+  [/capnuoc/g, ' cap nuoc '],
+  [/capdien/g, ' cap dien '],
+  [/thoatnuoc/g, ' thoat nuoc '],
+  [/thongtinll|thongtinlienlac|ttlienlac/g, ' thong tin lien lac '],
+  [/sodovitri/g, ' so do vi tri '],
+];
+
 export function expandFileName(folded: string): string {
   if (/^nen\b(?! dia hinh)/.test(folded)) return folded;
+  for (const [re, to] of GLUED) folded = folded.replace(re, to);
   return folded
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
@@ -155,7 +192,11 @@ export function guessRole(fileName: string, texts: string[]): RoleGuess {
   const fname = /^(xr|xref|xred)\b|^x ?r /.test(raw) ? raw : expandFileName(raw);
   const title = findTitle(texts);
   const year = (() => {
-    const m = /nam (20\d\d)\b/.exec(foldVietnamese(title ?? '')) ?? /nam (20\d\d)\b/.exec(fname) ?? (title ? null : /\b(20[2-9]\d)$/.exec(fname));
+    const fromTitle = title ? yearOf(foldVietnamese(title)) : null;
+    if (fromTitle !== null) return fromTitle;
+    const fromName = yearOf(fname);
+    if (fromName !== null) return fromName;
+    const m = title ? null : /\b(20[2-9]\d)$/.exec(fname);
     return m ? Number(m[1]) : null;
   })();
   // Xref / frame files are named so by habit; their content has no title.

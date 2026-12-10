@@ -2,7 +2,7 @@
 // "TUYẾN SỐ 5"), its kind and rank (quốc lộ / tỉnh / huyện), its surface (the layer "DUONG_NHUA", the note "(ĐƯỜNG NHỰA)")
 // and the bridges' names. Pure: texts and lines in, TT16 field values out (domain codes looked up in the template).
 import type { Vec2 } from '@/lib/cad/types';
-import { foldVietnamese } from '@/lib/geo/provinces';
+import { foldText, foldVietnamese } from '@/lib/geo/provinces';
 import { domainCode } from '@/lib/gdb/tt16Schema';
 
 export interface RoadText {
@@ -65,15 +65,16 @@ export function parseRoadText(raw: string): RoadName | null {
   // The note in brackets is the surface; the rest is the name.
   const bracket = /\(([^)]*)\)/.exec(text);
   const main = text.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-  const noteSurface = bracket ? surfaceOf(foldVietnamese(bracket[1])) : null;
-  const f = foldVietnamese(main);
+  const noteSurface = bracket ? surfaceOf(foldText(bracket[1])) : null;
+  const f = foldText(main);
   if (!f || NOT_A_ROAD.test(f) || /\d\s?m$|l\s?=/.test(f)) return null;
   const out = (name: string | null, rank: RoadRank | null): RoadName => ({ name, rank, surface: noteSurface });
 
   // "CAO TỐC TRÀ VINH - HỒNG NGỰ": an expressway keeps its whole name; its rank is "Đường cao tốc" in both domains.
   if (/^(duong )?cao toc\b.{3,}$/.test(f)) return out(titleCase(main.replace(/^đường\s+/i, '')), 'caoToc');
   // "ĐƯỜNG ĐT914B.NHỰA", "ĐT 915.Nhựa": a route number followed by the surface (after a dot or a space).
-  let m = /^(duong )?(ql|dt|tl|dh|hl)\s?(\d+[a-z]?)[.,\s-]+(nhua|be tong|btxm|cap phoi|dat|da)$/.exec(f);
+  // Also written out: "Đường Tỉnh 914. nhựa", "hương lộ 21. nhựa" (Ngũ Lạc).
+  let m = /^(duong )?(ql|dt|tl|dh|hl|quoc lo|tinh lo|duong tinh|huong lo|duong huyen)\s?(\d+[a-z]?)[.,\s-]+(nhua|be tong|btxm|cap phoi|dat|da)$/.exec(f);
   if (m) {
     const inner = parseRoadText(`${m[1] ? 'đường ' : ''}${m[2]} ${m[3]}`);
     if (inner) return { ...inner, surface: noteSurface ?? surfaceOf(m[4]) };
@@ -81,6 +82,9 @@ export function parseRoadText(raw: string): RoadName | null {
   // "HL28": a hương lộ — the name only (its rank in the road system is not written).
   m = /^(duong )?hl\s?(\d+[a-z]?)$/.exec(f);
   if (m) return out(`Đường HL${m[2].toUpperCase()}`, null);
+  // "hương lộ 21" written out: a district road (Mục 8 counts the hương lộ with the đường huyện).
+  m = /^(duong )?huong lo\s?(\d+[a-z]?)$/.exec(f);
+  if (m) return out(`Hương lộ ${m[2].toUpperCase()}`, 'huyen');
   m = /^(duong )?(quoc lo|ql)\s?(\d+[a-z]?)$/.exec(f);
   if (m) return out(`Quốc lộ ${m[3].toUpperCase()}`, 'quocLo');
   m = /^(duong )?(tinh lo|duong tinh|dt|tl)\s?(\d+[a-z]?)$/.exec(f) ?? /^(duong tinh)\s?(\d+[a-z]?)$/.exec(f);
@@ -123,7 +127,7 @@ export function parseRouteSign(raw: string, rank: RoadRank | null): RoadName | n
 /** Name of a bridge written next to it ("Cầu Kênh Xáng"); the type notes ("CẦU BÊ TÔNG") name nothing. */
 export function parseBridgeText(raw: string): { name: string | null; note: string } | null {
   const text = raw.replace(/\s+/g, ' ').trim();
-  const f = foldVietnamese(text);
+  const f = foldText(text);
   if (!text || text.length > 60 || !/^cau\b/.test(f)) return null;
   return { name: GENERIC_BRIDGE.test(f) ? null : titleCase(text), note: titleCase(text) };
 }

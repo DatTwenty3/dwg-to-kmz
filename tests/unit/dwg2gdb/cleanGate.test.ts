@@ -54,10 +54,11 @@ const MUST = /GiaoThong|CapDien|CapNuoc|ThoatNuoc|ThongTin|RanhGioi|TenDonViHanh
 describe.skipIf(!RAW || !CLEAN || !existsSync(RAW) || !existsSync(CLEAN))('Cổng kiểm tra bản vẽ sạch', () => {
   it(`${CLEAN} đọc lại giống ${RAW}`, { timeout: 3_600_000 }, async () => {
     const [raw, clean] = [await summarize(RAW), await summarize(CLEAN)];
-    const lines: string[] = [`chấm ranh: gốc ${raw.dots} · sạch ${clean.dots}`, `chữ biển số: gốc ${raw.signs} · sạch ${clean.signs}`, `chữ tên đường: gốc ${raw.names} · sạch ${clean.names}`, `layer chưa nhận ra (sạch): ${clean.unknown.length}`];
-    const bad: string[] = [];
     const acceptFile = join(CLEAN, 'chap-nhan-lech.json');
     const accepted: Record<string, string> = existsSync(acceptFile) ? JSON.parse(readFileSync(acceptFile, 'utf8')) : {};
+    const why = (k: string) => (accepted[k] ? `  — chấp nhận: ${accepted[k]}` : '');
+    const lines: string[] = [`chấm ranh: gốc ${raw.dots} · sạch ${clean.dots}${why('chấm ranh')}`, `chữ biển số: gốc ${raw.signs} · sạch ${clean.signs}${why('chữ biển số')}`, `chữ tên đường: gốc ${raw.names} · sạch ${clean.names}${why('chữ tên đường')}`, `layer chưa nhận ra (sạch): ${clean.unknown.length}`];
+    const bad: string[] = [];
     for (const k of [...new Set([...raw.classes.keys(), ...clean.classes.keys()])].sort()) {
       const a = raw.classes.get(k);
       const b = clean.classes.get(k);
@@ -72,11 +73,15 @@ describe.skipIf(!RAW || !CLEAN || !existsSync(RAW) || !existsSync(CLEAN))('Cổn
     console.log(lines.join('\n'));
     expect(clean.boundary).toBe(raw.boundary);
     expect(clean.unknown, 'layer chưa nhận ra').toEqual([]);
-    expect(clean.dots).toBeGreaterThanOrEqual(raw.dots - 1);
+    // The raw folder may keep a copy of the boundary drawn with another line type (Hàm Giang: "QH_Ranh giới huyện", whose dots
+    // are closer) while the clean folder keeps the copy with the planning-boundary line type: "chấm ranh" in chap-nhan-lech.json.
+    if (!accepted['chấm ranh']) expect(clean.dots).toBeGreaterThanOrEqual(raw.dots - 1);
     // Numbers of a quantity table or a legend sample ("440", "100 555") are not route signs: where the clean drawing rightly leaves
     // them out, chap-nhan-lech.json says so under "chữ biển số" (which texts, how far from any road).
     if (!accepted['chữ biển số']) expect(clean.signs).toBeGreaterThanOrEqual(raw.signs);
-    expect(clean.names, 'chữ tên đường không ít hơn bản gốc').toBeGreaterThanOrEqual(raw.names);
+    // Labels of a road outside the area that the clean drawing does not keep (Hàm Giang: "QL60" on the arrows of a road leaving
+    // the commune) or the same label kept once instead of twice: "chữ tên đường" in chap-nhan-lech.json.
+    if (!accepted['chữ tên đường']) expect(clean.names, 'chữ tên đường không ít hơn bản gốc').toBeGreaterThanOrEqual(raw.names);
     expect(bad, 'lớp bắt buộc khớp bản gốc').toEqual([]);
   });
 });

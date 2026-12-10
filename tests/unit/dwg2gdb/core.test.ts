@@ -125,6 +125,20 @@ describe('roles', () => {
     expect(guessRole('XREF - KHUNG TEN BINH PHU.dwg', [])).toMatchObject({ role: 'xref' });
   });
 
+  it('reads the title block over inset maps, the last year of a period, glued file names (Ngũ Lạc, Hàm Giang)', () => {
+    // Inset maps on the sheet have longer "BẢN ĐỒ …" titles than the map itself.
+    const ht = ['BẢN ĐỒ HIỆN TRẠNG ', 'BẢN ĐỒ KHÔNG ẢNH XÃ NGŨ LẠC', 'BẢN ĐỒ RANH ẤP XÃ NGŨ LẠC', 'TÊN CÔNG TRÌNH: QUY HOẠCH CHUNG XÃ NGŨ LẠC\nTÊN BẢN VẼ: BẢN ĐỒ HIỆN TRẠNG \n'];
+    expect(guessRole('3.BD HIENTRANG QHC xa Ngu Lac.dwg', ht)).toMatchObject({ role: 'ht-sdd', title: 'BẢN ĐỒ HIỆN TRẠNG' });
+    expect(guessRole('x.dwg', ['BẢN ĐỒ HIỆN TRẠNG', 'BẢN ĐỒ KHÔNG ẢNH XÃ NGŨ LẠC'])).toMatchObject({ role: 'ht-sdd' });
+    expect(guessRole('12.dwg', ['BẢN ĐỒ SỬ DỤNG ĐẤT QUY HOẠCH - GIAI ĐOẠN TỪ NĂM 2040 - 2050 '])).toMatchObject({ role: 'qh-sdd', year: 2050 });
+    expect(guessRole('10.dwg', ['BẢN ĐỒ SỬ DỤNG ĐẤT QUY HOẠCH - GIAI ĐOẠN 2026 - 2030'])).toMatchObject({ year: 2030 });
+    expect(guessRole('9.13.BDSDĐ-GD 2040-2050.L2.dwg', [])).toMatchObject({ role: 'qh-sdd', year: 2050 });
+    expect(guessRole('2.HIENTRANGHAMGIANG.dwg', [])).toMatchObject({ role: 'ht-sdd' });
+    expect(guessRole('6.BĐINHHUONG-GIAOTHONG.dwg', [])).toMatchObject({ role: 'qh-gt' });
+    expect(guessRole('9.BD DINHHUONG - THONGTINLL.dwg', [])).toMatchObject({ role: 'qh-ttll' });
+    expect(guessRole('8.TTLIENLACHAMGIANG.dwg', [])).toMatchObject({ role: 'qh-ttll' });
+  });
+
   it('finds the province of the dossier in the title block', () => {
     expect(provinceFromTexts(['QUY HOẠCH CHUNG XÃ LONG HIỆP, TỈNH VĨNH LONG ĐẾN NĂM 2050', 'TỈNH VĨNH LONG'])?.name).toBe('Vĩnh Long');
     expect(provinceFromTexts(['không có tên tỉnh'])).toBeNull();

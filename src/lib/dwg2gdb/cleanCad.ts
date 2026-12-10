@@ -6,12 +6,12 @@
 // out — the geometry of what stays is not touched.
 import type { CadDocument, CadEntity, CadLayer, DashStyle, LineTypeDef, Vec2 } from '@/lib/cad/types';
 import { normalizeHex } from '@/lib/export/color';
-import { foldVietnamese } from '@/lib/geo/provinces';
+import { foldText, foldVietnamese } from '@/lib/geo/provinces';
 import { aciHex } from './color';
 import { findLabelBoxesAcross, LABEL_BOX_LAYER, LABEL_BOX_REASON } from './labelBox';
 import type { DrawingInput } from './features';
 import { entityRowKey } from './inventory';
-import { parseRouteSign } from './roads';
+import { parseRoadText, parseRouteSign } from './roads';
 import { CANONICAL_TITLE, findTitle, guessRole, roleById, type DbName, type RoleId } from './roles';
 import { compactName, LAND_USE_M1, parseTarget, prettyLayer, tt16LandUse } from './suggest';
 import { objectKey } from './summary';
@@ -38,6 +38,9 @@ export interface CleanOverride {
   to?: string;
   /** keep: hex colour (default: the entity's own). */
   color?: string;
+  /** Match only entities of this colour (#rrggbb, case-insensitive): one layer may hold several things told apart by colour
+   *  (Hàm Giang: BO_DAT holds the whole survey — grey linework, magenta river banks, a red survey boundary). */
+  ifColor?: string;
   why?: string;
   /** Flagged ⚠ in the report. */
   look?: boolean;
@@ -58,6 +61,26 @@ export interface CleanOptions {
   keepBase?: boolean;
   /** Most base objects kept per map (the survey of a commune can run to millions). Default 250 000. */
   baseLimit?: number;
+  /**
+   * The look of the office's boundary line taken from the whole folder (`boundaryLineSample` over every drawing): a map
+   * without a boundary of its own draws the shared one with it. Without this, such maps fell back to a pattern scale of 50
+   * while the one map that had the line used its own (Ngũ Lạc: 265 dots on the clean maps against 2.477 on the original).
+   */
+  boundarySample?: BoundaryLineSample | null;
+}
+
+const RANH_LINE_TYPE = 'QH_Ranh giới lập quy hoạch';
+
+export interface BoundaryLineSample { width?: number; lineScale?: number; n: number; def?: LineTypeDef }
+
+/** The longest line drawn with the planning-boundary line type in these drawings (legend samples of 2 points do not count). */
+export function boundaryLineSample(docs: readonly CadDocument[]): BoundaryLineSample | null {
+  let sample: BoundaryLineSample | null = null;
+  for (const doc of docs)
+    for (const e of doc.entities)
+      if (e.kind === 'polyline' && e.lineType === RANH_LINE_TYPE && (!sample || e.points.length > sample.n))
+        sample = { width: e.width, lineScale: e.lineScale, n: e.points.length, def: doc.lineTypes?.[RANH_LINE_TYPE] };
+  return sample && sample.n >= 10 ? sample : null;
 }
 
 export interface CleanLine {
@@ -100,7 +123,7 @@ export function pascalAscii(s: string): string {
   return w.map((x, i) => (i === 0 ? x.charAt(0).toUpperCase() + x.slice(1) : x)).join('');
 }
 
-const norm = (s: string) => foldVietnamese(s).replace(/\s+/g, ' ').trim();
+const norm = (s: string) => foldText(s);
 
 /**
  * The symbol of Phụ lục I a land use is drawn with: its colour from the Mục of the drawing, its layer name from the
@@ -132,9 +155,14 @@ export function landUseSymbol(landUse: string, section: number | null): { layer:
 function entityBox(e: CadEntity): [number, number, number, number] | null {
   const pts: Vec2[] = e.kind === 'polyline' ? e.points : e.kind === 'polygon' ? e.rings.flat() : e.kind === 'table' ? [e.origin] : [e.position];
   if (!pts.length) return null;
-  const xs = pts.map((p) => p[0]);
-  const ys = pts.map((p) => p[1]);
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x;
+    if (y < y0) y0 = y;
+    if (x > x1) x1 = x;
+    if (y > y1) y1 = y;
+  }
+  return [x0, y0, x1, y1];
 }
 
 // Layers that are not the plan: the cadastral base, survey remains, plotting leftovers.
@@ -163,7 +191,8 @@ const isRouteSign = (e: CadEntity, c: string, framed?: ReadonlySet<CadEntity>): 
   ((!!parseRouteSign(e.text, null) && (ROADISH_LAYER.test(c) || /text/.test(c) || e.height >= SIGN_MIN_HEIGHT)) ||
     (e.height >= SIGN_MIN_HEIGHT && (HIGHWAY_LABEL.test(norm(e.text)) || (NATIONAL_NUMBER.test(e.text.trim()) && !!framed?.has(e)))));
 const ADMIN_NAME = /^(xa|x\.|phuong|p\.|thi tran|ap|khom|thon|ban|to dan pho|khu pho)\s/;
-const ROAD_NAME = /^(duong|tuyen so|dt\.|ql\.|cao toc|quoc lo|tinh lo|huong lo)\s?/;
+// "QL53 (ĐƯỜNG NHỰA)", "ĐT914", "HL28" written without the dot count too (Hàm Giang); "DT: 7,52 Km2" (an area) does not.
+const ROAD_NAME = /^(duong|tuyen so|dt\.|ql\.|cao toc|quoc lo|tinh lo|huong lo|(ql|dt|dh|hl) ?\d{2,3}[a-z]?\b(?![.,]\d))\s?/;
 /** The outline of a symbol that also has its own hatch (manhole, transformer station): the hatch is the data, the outline is the picture. */
 const SYMBOL_OUTLINE = /hoga|giengthu|gietthu|dientram|tramdien|^tba|bienap/;
 
@@ -268,6 +297,62 @@ function frameOfSign(e: CadEntity, signs: readonly Vec2[]): boolean {
  * vertex returns to the first (An Phú Tân: 5 points, flag off). A box with horizontal and vertical sides is a table cell or a legend
  * frame (the "440" of a quantity table), not a sign frame. Long Hiệp: the diamond is 266 m across (a 188 m square turned 45°).
  */
+/** The frame of a table or legend drawn on a boundary layer (Hàm Giang: "BẢNG THỐNG KÊ CÁC ĐIỂM DÂN CƯ" boxed on
+ *  BV_Rg_capxa, half inside the area): a rectangle with sides along the axes, ≥ 100 m. No boundary of a commune, hamlet
+ *  or planning area is ever a rectangle square to the sheet. */
+export function isSheetFrameOnBoundaryLayer(e: CadEntity, outside = false): boolean {
+  // Outside the area (kept only by the margin rule for road signs) any layer: the sample of a legend (Hàm Giang 3.1: a
+  // dash-dot box of HTKT_GT_Timduong under the area) — a road is never a closed rectangle square to the sheet.
+  if (e.kind !== 'polyline' || (!outside && !/^(bvrg|rg|ranh)/.test(compactName(e.layer)))) return false;
+  const p = e.points;
+  const closed = e.closed || (p.length > 1 && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 0.5);
+  const q = closed && p.length > 1 && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 0.5 ? p.slice(0, -1) : p;
+  if (!closed || q.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4];
+    // Square to the sheet within 1 % of the side (Hàm Giang: a 2,1 km side drawn 1 m askew).
+    const dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
+    if (Math.min(dx, dy) > Math.max(0.5, 0.01 * Math.hypot(dx, dy))) return false;
+  }
+  const xs = q.map((v) => v[0]), ys = q.map((v) => v[1]);
+  return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) >= (outside ? 20 : 100);
+}
+
+function insideRing(p: Vec2, ring: readonly Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** A leader line of an annotation (Hàm Giang 3.1: thin lines the architect draws from a place out to a label box beyond the
+ *  area, on BV_Rg_caphuyen or layer 0): open, 2–4 vertices, every segment square to the sheet, ≥ 300 m, thin, at least one
+ *  end outside the planning boundary. Roads, networks and boundaries are never drawn like that. Infrastructure layers are
+ *  left alone (a straight pipe may run square to the sheet). */
+export function isLeaderLine(e: CadEntity, boundary: readonly Vec2[] | null): boolean {
+  if (e.kind !== 'polyline' || !boundary?.length || (e.width ?? 0) > 1) return false;
+  const p = e.points;
+  if (p.length < 2 || p.length > 4 || e.closed || Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 0.5) return false;
+  if (/htkt|duong|giaothong|^gt|dien|nuoc|thoat|ttll|cau|song|kenh|rach/.test(compactName(e.layer))) return false;
+  let len = 0;
+  let square = true;
+  let longSquare = 0;
+  for (let i = 1; i < p.length; i++) {
+    const dx = p[i][0] - p[i - 1][0], dy = p[i][1] - p[i - 1][1];
+    const l = Math.hypot(dx, dy);
+    if (Math.abs(dx) > 0.02 * l && Math.abs(dy) > 0.02 * l) square = false;
+    else longSquare = Math.max(longSquare, l);
+    len += l;
+  }
+  // On a boundary layer a short line (≤ 4 vertices) with a leg ≥ 300 m square to the sheet is a leader even when it
+  // starts with a slanting leg or ends inside the area (Hàm Giang: BV_Rg_caphuyen); real boundaries follow canals and
+  // parcels with many vertices.
+  if (/^(bvrg|rg|ranh)/.test(compactName(e.layer)) && longSquare >= 300) return true;
+  return square && len >= 300 && (!insideRing(p[0], boundary) || !insideRing(p[p.length - 1], boundary));
+}
+
 export function signFrameBox(e: CadEntity): [number, number, number, number] | null {
   if (e.kind !== 'polyline' || e.points.length > 70 || e.points.length < 3) return null;
   const first = e.points[0];
@@ -424,12 +509,19 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
       if (e.kind === 'table') return { drop: 'bảng — không có trong Phụ lục I' };
       if (e.kind === 'polyline' && (e.points.length < 2 || new Set(e.points.map((q) => `${q[0].toFixed(3)},${q[1].toFixed(3)}`)).size < 2)) return { drop: 'nét suy biến (một điểm)' };
       if (e.kind === 'polygon' && !(e.rings[0] && e.rings[0].length > 2 && ringArea(e.rings[0]) > 0.05)) return { drop: 'vùng suy biến (diện tích ≈ 0)' };
-      const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && matchesLayer(o.layer, e.layer));
+      // Geometry says it before any decision by layer: a decision sends layer 0 to the base, but its leader lines are not base.
+      if (isLeaderLine(e, boundary)) return { drop: 'đường dẫn chú thích (nét thẳng vuông góc khung giấy, kéo từ địa điểm ra ô ghi chú ngoài ranh)' };
+      const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && (!o.ifColor || o.ifColor.toLowerCase() === (e.color ?? '').toLowerCase()) && matchesLayer(o.layer, e.layer));
       if (ov) {
         if (ov.action === 'drop') return { drop: ov.why ?? 'bỏ theo quyết định', look: ov.look };
+        // A decision that sends the labels of a survey layer to the base keeps the road names out of it: the web app reads
+        // the name of a road from the text along it, never from a base layer (Hàm Giang: "QL53 (ĐƯỜNG NHỰA)" in BO_DAT).
+        // Only a text that names a route leaves the base — not the surface notes of the survey ("đường đất" ×245 at Ngũ Lạc).
+        if (ov.to && e.kind === 'text' && ov.to.startsWith('NEN_') && ROAD_NAME.test(norm(e.text)) && parseRoadText(e.text)?.name) return { layer: 'HTKT_GT_Tenduong', why: 'tên đường (trong layer nền khảo sát)' };
         if (ov.to) return { layer: ov.to, color: ov.color, why: ov.why ?? 'theo quyết định', look: ov.look };
       }
       if (options.keepBase && /giaithua/.test(c)) return { layer: e.kind === 'text' ? 'NEN_Giaithua_Chu' : 'NEN_Giaithua', color: aciHex(8), why: 'nền giải thửa (địa chính) — giữ làm nền (hiện sẵn, nằm dưới cùng)' };
+      if (isSheetFrameOnBoundaryLayer(e, !d.inside[i])) return { drop: 'khung bảng / mẫu chú giải (hình chữ nhật thẳng trục trên layer ranh hoặc ngoài ranh — ranh, đường thật không bao giờ như vậy)' };
       if (isRouteSign(e, c, d.inside[i] ? undefined : framedNumbers)) return { layer: 'HTKT_GT_Kyhieutuyen', why: 'biển số tuyến' };
       if (frameOfSign(e, signs)) return { layer: 'KYHIEU_Congtrinh_Bienso', why: 'khung hình thoi của biển số tuyến — giữ cho giống bản gốc' };
       // AutoCAD's AUDIT command puts what it repaired on a layer "AUDIT_…": here the pictograms of the facilities (a post office) — content.
@@ -444,7 +536,8 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
         if (/^\d{1,4}([.,]\d+)?$/.test(f) && /giaithua/.test(c)) return { drop: 'số thửa' };
         if (/ten ?kenh|kenh_?rach|rach_?song/.test(foldVietnamese(e.layer))) return { layer: 'BV_Chu_Tenkenh', why: 'tên kênh, rạch' };
         if (ADMIN_NAME.test(f) || /^bv_?ten_?diadanh/i.test(e.layer)) return { layer: 'BV_Ten_Diadanh', why: 'tên đơn vị hành chính / địa danh (Phụ lục I)' };
-        if (ROAD_NAME.test(f) || /tenduong/.test(c)) return { layer: 'HTKT_GT_Tenduong', why: 'tên đường' };
+        // "đường dây 220kV", "đường ống…" start with "đường" but are no road (parseRoadText says null).
+        if ((ROAD_NAME.test(f) && parseRoadText(e.text) !== null) || /tenduong/.test(c)) return { layer: 'HTKT_GT_Tenduong', why: 'tên đường' };
         if (rolePrefix) return { layer: `${rolePrefix}_Ghichu`, why: 'ghi chú hạ tầng (đường kính, chiều dài, tên công trình…)' };
         return { layer: 'BV_Chu_Chucnang', why: 'chữ ghi chú chức năng / diện tích' };
       }
@@ -621,20 +714,29 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
   // type and the gap are the office's. The web app reads it as the planning area all the same (nearlyClosedOutline).
   if (boundary && ![...layers.keys()].includes('BV_Rg_lapquyhoach')) {
     layers.set('BV_Rg_lapquyhoach', { name: 'BV_Rg_lapquyhoach', color: aciHex(1), visible: true, style: { dash: 'dotted' } });
-    const ranh = 'QH_Ranh giới lập quy hoạch';
-    // Same look as the office's own boundary line (width, pattern scale): taken from the longest line of that type in the
-    // drawings — maps without a boundary of their own only carry the legend sample (2 points, other scale), so those fall back to 50.
-    let sample: { width?: number; lineScale?: number; n: number } | undefined;
-    for (const d of drawings)
-      for (const e of d.doc.entities)
-        if (e.kind === 'polyline' && e.lineType === ranh && (!sample || e.points.length > sample.n)) sample = { width: e.width, lineScale: e.lineScale, n: e.points.length };
-    const ranhScale = sample && sample.n >= 10 && sample.lineScale ? sample.lineScale : 50;
+    const ranh = RANH_LINE_TYPE;
+    // Same look as the office's own boundary line (width, pattern scale): the longest line of that type in this map, else
+    // in the whole folder (options.boundarySample) — maps without a boundary of their own only carry the legend sample
+    // (2 points, other scale); with neither, a scale of 50.
+    const sample = boundaryLineSample(drawings.map((d) => d.doc)) ?? options.boundarySample ?? null;
+    if (!lineTypes[ranh] && sample?.def) lineTypes[ranh] = sample.def;
+    const ranhScale = sample?.lineScale ? sample.lineScale : 50;
     entities.push({ kind: 'polyline', layer: 'BV_Rg_lapquyhoach', color: aciHex(1), points: boundary, closed: true, ...(sample?.width ? { width: sample.width } : {}), ...(lineTypes[ranh] ? { lineType: ranh, lineScale: ranhScale } : {}) });
   }
   // The base is drawn first: AutoCAD draws the entities in file order, so the plan lies on top of it.
   entities.sort((x, y) => Number(y.layer.startsWith('NEN_')) - Number(x.layer.startsWith('NEN_')));
-  const box = entities.map(entityBox).filter((b): b is [number, number, number, number] => !!b);
-  const bbox: [Vec2, Vec2] = box.length ? [[Math.min(...box.map((b) => b[0])), Math.min(...box.map((b) => b[1]))], [Math.max(...box.map((b) => b[2])), Math.max(...box.map((b) => b[3]))]] : [[0, 0], [0, 0]];
+  // A loop, not Math.min(...list): a cleaned map can hold hundreds of thousands of entities (Hàm Giang) and spreading
+  // that many arguments overflows the call stack.
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const e of entities) {
+    const b = entityBox(e);
+    if (!b) continue;
+    if (b[0] < x0) x0 = b[0];
+    if (b[1] < y0) y0 = b[1];
+    if (b[2] > x1) x1 = b[2];
+    if (b[3] > y1) y1 = b[3];
+  }
+  const bbox: [Vec2, Vec2] = x0 <= x1 ? [[x0, y0], [x1, y1]] : [[0, 0], [0, 0]];
   return {
     doc: { units: 'm', crs: null, layers: [...layers.values()].sort((a, b) => a.name.localeCompare(b.name, 'vi')), entities, bbox, warnings: [], lineTypes },
     lines: [...lines.values()],

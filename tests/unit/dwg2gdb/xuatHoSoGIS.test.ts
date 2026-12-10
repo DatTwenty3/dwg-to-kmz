@@ -224,7 +224,18 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
           cad: { counts: cad.counts, thinned: cad.thinned },
           check: {
             issues: report.issues,
-            gdbs: report.gdbs.map((g) => ({ name: g.fileName, errors: g.counts.errors, warnings: g.counts.warnings, crs: g.crs, issues: g.issues })),
+            gdbs: report.gdbs.map((g) => ({
+              name: g.fileName,
+              errors: g.counts.errors,
+              warnings: g.counts.warnings,
+              crs: g.crs,
+              issues: g.issues,
+              // Every error / warning of the groups and classes, so a count above 0 says what it is.
+              details: g.datasets.flatMap((d) => [
+                ...d.issues.filter((i) => i.level !== 'info').map((i) => ({ at: d.name, level: i.level, text: i.text, example: i.example })),
+                ...d.classes.flatMap((c) => c.issues.filter((i) => i.level !== 'info').map((i) => ({ at: `${d.name}/${c.name}`, level: i.level, text: i.text, field: i.field, example: i.example }))),
+              ]),
+            })),
           },
         },
         null,

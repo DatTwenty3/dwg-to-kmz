@@ -14,6 +14,13 @@ describe('parseRoadText', () => {
     expect(parseRoadText('ĐƯỜNG DH 18')).toMatchObject({ name: 'Đường huyện 18', rank: 'huyen' });
     expect(parseRoadText('ĐƯỜNG DH36')).toMatchObject({ name: 'Đường huyện 36', rank: 'huyen' });
     expect(parseRoadText('ĐT.911')).toMatchObject({ name: 'Đường tỉnh 911', rank: 'tinh' });
+    // "TỈNH LỘ" must not lose its first word to the province-name folding (Ngũ Lạc: "TỈNH LỘ 915C (LỘ GIỚI: 42m)").
+    expect(parseRoadText('TỈNH LỘ 915C (LỘ GIỚI: 42m)')).toMatchObject({ name: 'Đường tỉnh 915C', rank: 'tinh' });
+    // Ngũ Lạc: written out, with the surface after a dot.
+    expect(parseRoadText('hương lộ 21')).toMatchObject({ name: 'Hương lộ 21', rank: 'huyen' });
+    expect(parseRoadText('hương lộ 21. nhựa')).toMatchObject({ name: 'Hương lộ 21', rank: 'huyen', surface: 'Nhựa' });
+    expect(parseRoadText('Đường Tỉnh 914. nhựa')).toMatchObject({ name: 'Đường tỉnh 914', rank: 'tinh', surface: 'Nhựa' });
+    expect(parseRoadText('đường dây 220kv')).toBeNull();
     expect(parseRoadText('ĐƯỜNG 915C')).toMatchObject({ name: 'Đường 915C', rank: 'tinh' });
     expect(parseRoadText('QL.91')).toMatchObject({ name: 'Quốc lộ 91', rank: 'quocLo' });
     expect(parseRoadText('TUYẾN SỐ 5')).toMatchObject({ name: 'Tuyến số 5', rank: null });

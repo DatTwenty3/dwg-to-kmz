@@ -9,7 +9,7 @@ import type { NormalizePlan, NormalizeStep } from '@/lib/gdb/normalize';
 import { inkForPaper } from '@/lib/map/cadGrid';
 import { ringsToPolygons } from './geometry';
 import type { DrawingInput, SourceRef } from './features';
-import { looksLikeRouteSign, signFrameBox } from './cleanCad';
+import { isLeaderLine, isSheetFrameOnBoundaryLayer, looksLikeRouteSign, signFrameBox } from './cleanCad';
 import { entityRowKey, PLAN_BOUNDARY_LAYER } from './inventory';
 import { roleById, type DbName, type RoleId } from './roles';
 import { compactName, layerLandUse, parseTarget } from './suggest';
@@ -100,7 +100,7 @@ export function cadSource(drawings: (DrawingInput & { role: RoleId; db?: DbName 
     for (const [name, def] of Object.entries(d.doc.lineTypes ?? {})) lineTypes[name] ??= def;
     const background = !SDD_ROLES.has(d.role);
     d.doc.entities.forEach((e, i) => {
-      if (e.kind === 'table' || d.removed?.has(i)) return;
+      if (e.kind === 'table' || d.removed?.has(i) || isSheetFrameOnBoundaryLayer(e, !d.inside[i]) || isLeaderLine(e, boundary)) return;
       if (!d.inside[i]) {
         if (!around || (SHEET_LAYER.test(compactName(e.layer)) && !framedSign(e)) || (e.kind === 'polygon' && isLandLayer(e.layer))) return;
         const box = entityBox(e);

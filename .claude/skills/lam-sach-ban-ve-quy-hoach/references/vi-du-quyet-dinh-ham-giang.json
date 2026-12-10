@@ -1,0 +1,321 @@
+{
+ "overrides": [
+  {
+   "layer": "CAU BE TONG",
+   "kind": "polygon",
+   "action": "drop",
+   "why": "28 mảnh hatch suy biến của ký hiệu cầu — cầu lấy từ nét"
+  },
+  {
+   "drawing": "9.13",
+   "layer": "Nha vh ap",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KTCQ_Congtrinhxaydung",
+   "why": "nhà văn hóa ấp (khung nhỏ đỏ) — công trình của bản sử dụng đất"
+  },
+  {
+   "layer": "Nha vh ap",
+   "kind": "polyline",
+   "action": "drop",
+   "why": "ký hiệu nhà văn hóa ấp chép sang bản khác — lấy ở bản sử dụng đất"
+  },
+  {
+   "layer": "Nha vh ap",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "tên nhà văn hóa ấp"
+  },
+  {
+   "layer": "BV_Rg_caphuyen",
+   "kind": "polygon",
+   "action": "drop",
+   "why": "4 hatch mẫu nhỏ (952 m²) trên layer ranh — ký hiệu, không phải vùng"
+  },
+  {
+   "drawing": "5.CAP NUOC",
+   "layer": "H-DUONG",
+   "action": "drop",
+   "why": "mép đường chép sang bản cấp nước — không phải công trình cấp nước"
+  },
+  {
+   "layer": "KH_ThucVat",
+   "action": "drop",
+   "why": "362.000 nét ký hiệu cây khảo sát (dài 3 m, kiểu nét RANH) — rác khảo sát; trước đây quy tắc đưa nhầm vào viền thửa/đất lúa"
+  },
+  {
+   "layer": "KH",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "NEN_Diahinh_Kh",
+   "why": "364 mảnh hatch rất nhỏ của ký hiệu khảo sát — không phải đất lúa; giữ làm nền",
+   "look": true
+  },
+  {
+   "layer": "0",
+   "kind": "polyline",
+   "ifColor": "#808080",
+   "action": "keep",
+   "to": "NEN_Giaithua",
+   "why": "75.000 nét xám nét đứt, dài trung vị 27 m phủ cả xã — nền giải thửa địa chính"
+  },
+  {
+   "layer": "0",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "nhãn công trình (TRỤ SỞ ẤP, TRƯỜNG TH, TRƯỜNG MN…) và tên ấp — nội dung bản đồ",
+   "look": true
+  },
+  {
+   "drawing": "2.HIENTRANG",
+   "layer": "KS_GHICHU",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "nhãn hiện trạng từng khoanh (RUỘNG LÚA, AO, CÂY TẠP…) và tên đường/cầu — nội dung bản đồ hiện trạng",
+   "look": true
+  },
+  {
+   "drawing": "2.HIENTRANG",
+   "layer": "DUONG_DIEN",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_CD_Duongday",
+   "why": "đường dây điện hiện trạng kèm ký hiệu cột (nét đứt DASHED2) — như Đôn Châu, Long Hiệp",
+   "look": true
+  },
+  {
+   "layer": "DUONG_DIEN",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Cotdien",
+   "why": "9.600 ký hiệu cột điện khảo sát (dài 1,9 m) chép sang các bản đồ quy hoạch — giữ làm nền"
+  },
+  {
+   "layer": "MUONG_AO",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Muongao",
+   "why": "bờ ao/mương hiện trạng — nền địa hình, không phải sông suối/thoát nước"
+  },
+  {
+   "layer": "CAODO",
+   "action": "keep",
+   "to": "NEN_Diahinh_Caodo",
+   "why": "cao độ điểm đo — nền địa hình"
+  },
+  {
+   "layer": "KS_MO_XAY_TUONG_DAI",
+   "action": "keep",
+   "to": "NEN_Diahinh_Moma",
+   "why": "mộ xây/tượng đài — ký hiệu đo đạc, giữ làm nền"
+  },
+  {
+   "layer": "KS_MO XAY_TUONG DAI",
+   "action": "keep",
+   "to": "NEN_Diahinh_Moma",
+   "why": "mộ xây/tượng đài — ký hiệu đo đạc, giữ làm nền"
+  },
+  {
+   "layer": "TUONG_RAO_RANH",
+   "action": "keep",
+   "to": "NEN_Diahinh_Tuongrao",
+   "why": "tường rào/hàng rào — chi tiết đo đạc, giữ làm nền"
+  },
+  {
+   "layer": "SONG_HO",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "mép bờ sông/kênh — nền đo đạc"
+  },
+  {
+   "layer": "NEN_BETONG",
+   "action": "keep",
+   "to": "NEN_Diahinh_Nenbetong",
+   "why": "sân/nền bê tông — chi tiết đo đạc, giữ làm nền"
+  },
+  {
+   "layer": "RANHGIOI KHAO SAT",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ranhkhaosat",
+   "why": "ranh khảo sát (kiểu nét RANHKHAOSAT) — nền đo đạc"
+  },
+  {
+   "layer": "Level 35",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Chitiet",
+   "why": "567 nét ngắn (8–11 m) của bản đồ khảo sát — chi tiết đo đạc",
+   "look": true
+  },
+  {
+   "layer": "CAU BE TONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Cau_Betong",
+   "why": "cầu bê tông hiện trạng (vẽ bằng nét)"
+  },
+  {
+   "layer": "CAU BE TONG",
+   "kind": "text",
+   "action": "keep",
+   "to": "HTKT_GT_Tenduong",
+   "why": "tên cầu"
+  },
+  {
+   "layer": "GA_CONG_THOATNUOC",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_TN_Tuyen_Nuocmua",
+   "why": "cống thoát nước — thoát nước, không phải cấp nước",
+   "look": true
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "polyline",
+   "ifColor": "#ff00ff",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "9 nét dài (54 km, kiểu TL_P) — mép bờ sông Hậu/kênh lớn"
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "polyline",
+   "ifColor": "#ff0000",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ranhkhaosat",
+   "why": "ranh khảo sát 62,6 km (kiểu nét RANHKHAOSAT)"
+  },
+  {
+   "drawing": "2.HIENTRANG",
+   "layer": "BO_DAT",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Bodat",
+   "why": "bờ đất — nền địa hình (bản đồ hiện trạng khảo sát có layer riêng)"
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "polyline",
+   "action": "drop",
+   "why": "trên các bản đồ quy hoạch BO_DAT là toàn bộ bản đo đạc bị gộp vào một layer: 389.000 nét xám trung vị 3 m, phần lớn là ký hiệu cây — vượt giới hạn nền 250.000 đối tượng; nền đo đạc đầy đủ đã nằm trên bản đồ hiện trạng (2), bản đồ quy hoạch giữ nền giải thửa (layer 0)",
+   "look": true
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "polygon",
+   "action": "drop",
+   "why": "1.062 mảnh hatch 0,3 m² — ký hiệu khảo sát"
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "point",
+   "action": "keep",
+   "to": "NEN_Diahinh_Diem",
+   "why": "điểm đo khảo sát — nền địa hình"
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "text",
+   "ifColor": "#00ffff",
+   "action": "keep",
+   "to": "BV_Chu_Tenkenh",
+   "why": "tên sông/kênh/rạch (sông Tổng Long, Kênh Trà Tro, SÔNG HẬU)"
+  },
+  {
+   "layer": "BO_DAT",
+   "kind": "text",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ghichu",
+   "why": "nhãn khảo sát từng khoanh (AO, RUỘNG LÚA, HOA MÀU…) — nền hiện trạng trên bản đồ quy hoạch, không phải nội dung quy hoạch"
+  },
+  {
+   "layer": "QH_Ranh giới huyện",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_lapquyhoach",
+   "why": "ranh lập quy hoạch 6.082 ha (kiểu nét QH_Ranh giới lập quy hoạch) — giữ nét gốc"
+  },
+  {
+   "layer": "BV_Rg_lapquyhoach",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_capcoso",
+   "why": "một đoạn hở 29 km (rộng 12 m, kiểu nét ranh lập QH) khác ranh 6.082 ha đã nhận — giữ nét gốc làm ranh cấp cơ sở, không tạo ranh lập quy hoạch thứ hai",
+   "look": true
+  },
+  {
+   "layer": "RANH AP",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_ap",
+   "why": "ranh giới các ấp (kiểu nét CENTER, màu hồng) — ranh giới ấp, không phải ranh cấp cơ sở",
+   "look": true
+  },
+  {
+   "layer": "RANH AP",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Ten_Diadanh",
+   "why": "tên ấp"
+  },
+  {
+   "layer": "RANHAP",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Ten_Diadanh",
+   "why": "tên ấp"
+  },
+  {
+   "layer": "AUDIT_D_041226022534-2",
+   "action": "drop",
+   "why": "viền ngoài vòng xuyến/mép đường (nét dài 350–400 m) đi kèm layer GIAO THONG — không phải ký hiệu công trình; nếu để quy tắc mặc định sẽ sinh điểm công trình giả"
+  },
+  {
+   "drawing": "5.CAP NUOC",
+   "layer": "GIAO THONG",
+   "action": "drop",
+   "why": "nét đường (rộng 18,6 m) của nền giao thông chép sang bản đồ cấp nước — không phải ống cấp nước"
+  },
+  {
+   "drawing": "5.CAP NUOC",
+   "layer": "TRAM BIEN AP LUOI TREN COT",
+   "action": "drop",
+   "why": "ký hiệu trạm biến áp chép sang bản đồ cấp nước — nền"
+  },
+  {
+   "drawing": "8.TTLIENLAC",
+   "layer": "TRAM BIEN AP LUOI TREN COT",
+   "action": "drop",
+   "why": "ký hiệu trạm biến áp chép từ bản đồ cấp điện — không phải công trình TTLL"
+  },
+  {
+   "drawing": "6.THOATNUOC",
+   "layer": "39",
+   "action": "drop",
+   "why": "đường dẫn ghi chú (nét gãy có dấu +) — không phải tuyến thoát nước"
+  },
+  {
+   "layer": "00-VONGTRONCHITIEU",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KHUNG_Chitieu",
+   "why": "vòng tròn chỉ tiêu ô quy hoạch — ký hiệu trình bày"
+  },
+  {
+   "layer": "00-VONGTRONCHITIEU",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "chữ trong vòng tròn chỉ tiêu"
+  },
+  {
+   "layer": "39",
+   "action": "drop",
+   "why": "đường dẫn ghi chú (nét gãy có dấu +)"
+  }
+ ]
+}

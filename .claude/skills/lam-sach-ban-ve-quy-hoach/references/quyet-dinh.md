@@ -19,7 +19,8 @@ Một quyết định (`CleanOverride`):
 | `kind` | (tuỳ chọn) `polyline` · `polygon` · `text` · `point` |
 | `action` | `"drop"` bỏ · `"keep"` giữ |
 | `to` | keep: tên layer đích (theo chuẩn: `DAT_NNK_Tronglua`, `HTKT_CD_Duongday22kV`, `HTKT_TN_Tuyen_Nuocmua`, `BV_Rg_lapquyhoach`…) |
-| `color` | keep: màu `#rrggbb` (mặc định giữ màu đối tượng; vùng đất: nên dùng đúng ACI Phụ lục I) |
+| `color` | keep: màu `#rrggbb` (mặc định giữ màu đối tượng; vùng đất: nên dùng đúng ACI Phụ lục I) — đây là màu **ghi ra**, không phải điều kiện lọc |
+| `ifColor` | chỉ áp cho đối tượng có màu gốc `#rrggbb` này (một layer gộp nhiều thứ phân biệt bằng màu — Hàm Giang: `BO_DAT` = nét khảo sát xám + bờ sông hồng + ranh khảo sát đỏ) |
 | `why` | lý do — ghi vào báo cáo |
 | `look` | `true` = đánh dấu ⚠ để người dùng xem lại |
 

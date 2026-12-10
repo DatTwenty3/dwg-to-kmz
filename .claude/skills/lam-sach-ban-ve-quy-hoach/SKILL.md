@@ -69,6 +69,8 @@ Mỗi bản đồ trong thư mục kết quả có **ba tệp** + báo cáo chun
 - **Nền là phần quan trọng của bản vẽ — luôn giữ, hiện sẵn, nằm dưới cùng.** Nền giải thửa địa chính và nền đo đạc địa hình (bờ đất, điểm, thực vật…) trong ranh được giữ nguyên trên layer riêng `NEN_Giaithua`, `NEN_Giaithua_Chu`, `NEN_Diahinh_*` (màu xám/ màu gốc), **không tắt, không đóng băng**, ghi vào file trước các đối tượng khác để quy hoạch nằm trên nền. Web app bỏ qua `NEN_*` nên không lẫn vào dữ liệu GIS. Tối đa 250.000 đối tượng nền/bản đồ (phần vượt ghi trong báo cáo, để ở bản gốc). Chỉ khi người dùng nói rõ muốn bản vẽ nhẹ mới chạy `CLEAN_NEN=0` (bỏ nền). **Đừng bỏ nền như rác** dù nó chiếm 90 % số đối tượng.
 - **Tên đường và ký hiệu**: chữ tên đường (Đường…, Cao tốc, Quốc lộ, QL./ĐT.) nằm **dọc một tuyến đã giữ** được giữ kể cả ngoài ranh (`HTKT_GT_Tenduong`); nhãn quốc lộ lớn như "QL60" trên layer 0 và khung hình thoi quanh biển số được giữ. Ký hiệu công vụ (trạm biến áp, hố ga, bưu điện…) giữ **nét viền/hatch như bản gốc** ở `KYHIEU_Congtrinh_*` và **thêm 1 POINT mỗi ký hiệu** khi ký hiệu nằm trong layer `AUDIT_*` (web app đọc POINT → `CongTrinh…_P`); block không thành điểm — xem `layer-la-da-gap.md`.
 - **Khung khoanh nhãn tên**: hình chữ nhật (hatch/nét kín 4 góc vuông) có chữ nằm trong và chồng lên thửa lớn hơn là **cái khung người vẽ khoanh để ghi tên công trình, không phải thửa** — cleaner đưa vào `KHUNG_Nhan_Ten` (⚠ trong BAO_CAO.md; web app bỏ qua), web app đánh dấu hàng "Cần xem — nghi khung nhãn tên" để người biên tập bỏ qua/giữ. Đọc danh sách ⚠ để chắc khung nào thật sự là vùng quy hoạch (`references/layer-la-da-gap.md`, mục "Hình chữ nhật khoanh nhãn tên").
+- **Đường dẫn chú thích và khung bảng/chú giải** (nét thẳng vuông góc khung giấy kéo ra ngoài ranh; hình chữ nhật thẳng trục trên layer ranh hoặc ngoài ranh) tự bỏ theo hình học — xem `layer-la-da-gap.md`.
+- **Lọc theo màu trong một layer**: `quyet-dinh.json` có `ifColor` (khi một layer khảo sát chứa nhiều thứ phân biệt bằng màu); `color` là màu đầu ra.
 - **Bỏ**: rác khảo sát (ký hiệu cây khảo sát, layer 0/Defpoints, dimension), layer `AUDIT_*` **không** phải ký hiệu công trình của bản đồ hạ tầng, ngoài ranh (trừ biển số/mũi tên/tên đường dọc tuyến ngay ngoài ranh), nét suy biến, trùng.
 
 ## Xử lý bản vẽ bẩn thường gặp
@@ -83,6 +85,7 @@ Xem `references/ban-ve-ban.md` (xref thiếu/lồng/bind, block, text VNI/TCVN3,
 | `references/so-sanh-voi-ban-goc.md` | so bản sạch với bản gốc; người dùng nói "nét/ranh chưa giống" |
 | `references/vi-du-quyet-dinh-luu-nghiep-anh.json` | mẫu `quyet-dinh.json` trọn bộ của một hồ sơ thật (9 bản đồ, xã Lưu Nghiệp Anh) |
 | `references/vi-du-quyet-dinh-long-hiep.json` | mẫu thứ hai (xã Long Hiệp: hạ tầng hiện trạng khảo sát 1,4 triệu đối tượng, mộ xây, tường rào, cống thoát nước, ranh khảo sát) |
+| `references/vi-du-quyet-dinh-ham-giang.json`, `vi-du-quyet-dinh-ngu-lac.json` | hai xã cùng đơn vị tư vấn: layer khảo sát gộp tách theo màu (`ifColor`), ký hiệu cột điện chép sang bản quy hoạch, sông tô xanh trên bản giao thông, đường dẫn chú thích |
 | `references/vi-du-chap-nhan-lech-long-hiep.json` | mẫu `chap-nhan-lech.json` cho cổng kiểm tra |
 | `references/tt16-layer-mau.md` | tên layer + màu ACI Phụ lục I |
 | `references/ban-ve-ban.md` | xref, block, text cũ, thiếu ranh… |

@@ -156,3 +156,43 @@ Hồ sơ xã An Phú Tân (Vĩnh Long, KTT 105°30', ranh 5.412 ha). Bản hiệ
 - **Vùng cùng loại chồng nhau trong HoSoGIS** (An Phú Tân): nguồn chủ yếu là **trong cùng một bản vẽ** — hatch chồng hatch cùng layer, các đường viền khảo sát cùng loại chồng nhau (`Bề mặt là khu dân cư`), và đường viền chồng lên hatch của cùng loại đất — chứ không phải do gộp nhiều bản đồ (chỉ 5/58 nhóm). Web app nay hợp chúng thành một vùng (`overlap.ts`); đo bằng `scripts/gdb-overlaps.py`. Chồng nhau còn lại sau hợp là vùng có hai tên khác nhau (cố ý giữ riêng) hoặc sliver < 1 m². Khác với chồng nhau **khác loại** (đất ở vẽ đè lên đất nông nghiệp ở bản khảo sát) — phần này không tự hợp được, ghi ⚠ cho người dùng.
 - **Số biển số mất trên web app dù bản sạch có** (11/2026): web app nạp bản vẽ **thô** (số "915" trên layer `0`, khung hình thoi trên layer `TEXT-giao thong-Ten duong`) nên số rơi vào `SHEET_LAYER` của `cadSource` và biến mất khỏi nhóm CAD, chỉ còn khung. Đã sửa bằng quy tắc "chữ giống biển số đứng trong khung hình thoi/tròn thì giữ bất kể layer" (`looksLikeRouteSign` + `signFrameBox`, dùng chung với cleaner). Khi người dùng báo mất ký hiệu trên web app, kiểm **cả hai đường** (bản sạch và bản thô) trước khi kết luận.
 
+
+## Thêm từ hồ sơ Ngũ Lạc và Hàm Giang (12/2026; mẫu `vi-du-quyet-dinh-ngu-lac.json`, `vi-du-quyet-dinh-ham-giang.json`)
+
+Hai xã Vĩnh Long (Trà Vinh cũ), cùng một đơn vị tư vấn nên cùng bộ layer; mỗi bản đồ 0,4–1,1 triệu đối tượng (chạy với `NODE_OPTIONS=--max-old-space-size=14000`, 4 GB thì hết bộ nhớ).
+
+| Layer | Thật ra là | Quyết định |
+|---|---|---|
+| `KE BE TONG` (Ngũ Lạc, ~990.000 nét 0,6 m + 25.000 chữ) | toàn bộ bản đo khảo sát nổ ra từ block (ký hiệu cây) | bản hiện trạng: nét → `NEN_Diahinh_Khaosat`; bản quy hoạch: bỏ (nhãn trùng `KS_GhiChu`) |
+| `BO_DAT` (Hàm Giang bản quy hoạch, 419.000) | cả bản đo đạc gộp vào một layer: nét xám 3 m (ký hiệu cây), 9 nét hồng = mép sông, 1 nét đỏ 62 km = ranh khảo sát, chữ xanh = tên kênh | lọc theo màu bằng **`ifColor`**: hồng → `NEN_Diahinh_Songho`, đỏ → `NEN_Diahinh_Ranhkhaosat`, chữ xanh → `BV_Chu_Tenkenh`; nét xám bỏ (vượt giới hạn nền, nền đo đạc đầy đủ ở bản hiện trạng) |
+| `KH_ThucVat` (Hàm Giang hiện trạng, 362.000) | ký hiệu cây khảo sát | bỏ — quy tắc mặc định đưa nhầm vào viền thửa/đất lúa |
+| `0` nét xám DASHED 75.000 (Hàm Giang) | nền giải thửa | `NEN_Giaithua`; chữ của layer 0 (TRỤ SỞ ẤP, TRƯỜNG TH) → `BV_Chu_Chucnang` |
+| `nen`, `5`, `30` (hiện trạng), `7/32…60` (Ngũ Lạc) | nền địa chính: thửa, số thửa, mã loại đất | `NEN_Giaithua`, `NEN_Giaithua_Chu` |
+| `kenh`, `21`, `22` | mép bờ kênh | `NEN_Diahinh_Songho` |
+| `39` | đường dẫn ghi chú (nét gãy có dấu +) | bỏ — mặc định trên bản thoát nước thành tuyến nước mưa |
+| `00-VONGTRONCHITIEU`, `VONG_CT` | vòng tròn chỉ tiêu ô quy hoạch | nét → `KHUNG_Chitieu`, chữ → `BV_Chu_Chucnang` (mặc định thành ống/đường dây trên bản hạ tầng) |
+| `eTRAMD`, `EK220HH/EK500HH` | trạm biến áp / đường dây cao thế | chỉ là dữ liệu trên bản cấp điện; trên bản khác bỏ |
+| `AUDIT_D_…` (Hàm Giang) | viền vòng xuyến, mép đường dài 350–400 m | bỏ — mặc định trên bản hạ tầng sinh **điểm công trình giả** (`KYHIEU_Congtrinh_*` + POINT) |
+| `GIAO THONG` trên bản cấp nước | nét đường rộng 18,6 m chép sang | bỏ (mặc định thành ống cấp nước) |
+| `30`, `45`, `4` trên bản hạ tầng | viền thửa / mép đường chép sang | bỏ; trên bản sdd/không gian → `BV_Vienthua` |
+| `49` | dải nét đứt 30 m dọc kênh = hành lang | `KHUNG_Hanhlang` (để nhìn, không có lớp TT16) |
+| `ranh -ddc-mới` | ranh điểm dân cư mới | `KHUNG_Ranh_Diemdancu` |
+| `RANH AP` / `RANHAP` / `Level 10` | ranh ấp + tên ấp | `BV_Rg_ap`, `BV_Ten_Diadanh` (mặc định `BV_Rg_capcoso`) |
+| `BV_Rg_lapquyhoach` 29 km hở (Hàm Giang) | đoạn ranh khác ranh 6.082 ha | `BV_Rg_capcoso`; ranh thật là `QH_Ranh giới huyện` (kiểu nét ranh lập QH) |
+| `DH-SONG` (Ngũ Lạc, bản giao thông) | sông Cây Xoài, rạch Sâu Âu tô xanh | `NEN_Diahinh_Songho` ⚠ — bản gốc đọc 30 vùng thành "Lòng đường" |
+| `DUONG_DIEN` (Hàm Giang, mọi bản quy hoạch) | ký hiệu cột điện khảo sát 1,9 m chép sang | bản hiện trạng: `HTKT_CD_Duongday`; các bản khác `NEN_Diahinh_Cotdien` — bản gốc đọc 9.554 nét thành đường dây quy hoạch |
+| `Nha vh ap` (Hàm Giang) | khung nhỏ đỏ = nhà văn hóa ấp | bản sử dụng đất: `KTCQ_Congtrinhxaydung`; bản khác bỏ; chữ → `BV_Chu_Chucnang` |
+| `CAU BE TONG` polygon (Hàm Giang) | 28 mảnh hatch suy biến của ký hiệu cầu | bỏ — cầu lấy từ nét |
+| `H-DUONG` trên bản cấp nước | mép đường chép sang | bỏ (mặc định thành công trình cấp nước) |
+| `BV_Rg_caphuyen` nét thẳng đứng/ngang ra ngoài ranh (Hàm Giang 3.1) | **đường dẫn chú thích** kéo từ địa điểm ra ô ghi chú | tự bỏ (`isLeaderLine`) — trước đó thành ranh cấp cơ sở |
+| `BV_Rg_capxa` hình chữ nhật 1,75 × 2,1 km (Hàm Giang 3.SDD) | khung "BẢNG THỐNG KÊ CÁC ĐIỂM DÂN CƯ" | tự bỏ (`isSheetFrameOnBoundaryLayer`) |
+| `HTKT_GT_Timduong` ô nét đứt ngoài ranh (Hàm Giang 3.1) | mẫu chú giải tim đường | tự bỏ (hình chữ nhật thẳng trục nằm hẳn ngoài ranh) |
+
+**Bài học chung**: trên bản đồ hạ tầng, mọi layer mà quy tắc không nhận ra đều bị đoán thành mạng của chính bản đồ (⚠ `HTKT_CN_Ongcapnuoc`, `HTKT_TN_Tuyen_Nuocmua`…). Ở hồ sơ mà mọi bản đồ chép cùng một nền (viền thửa, trạm điện, vòng chỉ tiêu), **đọc từng ⚠ của bản hạ tầng** — gần như tất cả là nền chép sang, phải `drop`. Tên tệp dính liền (`HIENTRANGHAMGIANG`, `BDSDĐ-GD 2040-2050`) và tiêu đề sau "TÊN BẢN VẼ:" giờ được `roles.ts` đọc đúng; năm của giai đoạn "2040 - 2050" là năm cuối.
+
+
+### Đường dẫn chú thích, khung bảng (quy tắc hình học, mọi hồ sơ)
+Chủ dự án khoanh trên ảnh: các nét mảnh **thẳng đứng/ngang** kéo từ một địa điểm ra ô ghi chú ngoài ranh là *đường dẫn chú thích* của kiến trúc sư; hình chữ nhật cạnh song song khung giấy là khung bảng/chú giải. Ranh, đường, mạng hạ tầng không bao giờ vẽ như vậy, nên cleaner (và `cadSource`) **tự bỏ** theo hình học, trước mọi quyết định theo layer: `isLeaderLine` (hở, 2–4 đỉnh, rộng ≤ 1, mọi đoạn vuông góc khung giấy, ≥ 300 m, một đầu ngoài ranh; trừ layer hạ tầng/đường/sông) và `isSheetFrameOnBoundaryLayer` (chữ nhật thẳng trục trên layer ranh ≥ 100 m, hoặc nằm hẳn ngoài ranh ≥ 20 m). Xem dòng "Bỏ" trong `BAO_CAO.md` để chắc không lẫn nét thật; nếu một đường dây/ống thật bị bỏ thì ghi quyết định `keep` cho layer đó (quyết định không thắng được quy tắc này — báo để sửa quy tắc).
+
+### Lưới tọa độ của tờ bản vẽ (quy tắc hình học, mọi hồ sơ)
+Lưới tọa độ (đường thẳng đúng trục, cách đều 1.000/2.000 m, kéo ra ngoài khung) đôi khi nằm chung layer với mép đường (Ngũ Lạc `H-DUONG`, Hàm Giang) và thành "Tim đường" có tên trong gdb. `coordinateGrid` (`inventory.ts`) coi là ngoài ranh: ≥ 3 đường thẳng đúng trục trên một layer, cách nhau bội số của một bước ≥ 100 m, mỗi đường vắt qua **cả hai phía** khung ranh — nên cả bản sạch, gdb và `.qgz` đều bỏ. Chỉ thấy được trên ảnh CAD đè GIS (đường đỏ kẻ ô vuông qua cả xã): **luôn xem `giaothong_toancanh.png`** sau khi xuất.

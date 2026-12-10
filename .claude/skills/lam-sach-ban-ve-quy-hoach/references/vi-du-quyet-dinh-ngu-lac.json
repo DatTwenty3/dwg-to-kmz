@@ -1,0 +1,350 @@
+{
+ "overrides": [
+  {
+   "layer": "DH-SONG",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "sông/rạch định hướng (tô xanh: sông Cây Xoài, rạch Sâu Âu) — không phải lòng đường như bản gốc đọc; mặt nước lấy ở bản sử dụng đất",
+   "look": true
+  },
+  {
+   "layer": "SDD - KHU O - HATCH",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "why": "viền khu ở — vùng lấy từ hatch"
+  },
+  {
+   "layer": "nen",
+   "kind": "point",
+   "action": "drop",
+   "why": "điểm chèn lẻ của nền khảo sát"
+  },
+  {
+   "drawing": "3.BD HIENTRANG",
+   "layer": "CAU",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Cau",
+   "why": "cầu hiện trạng (ký hiệu cầu qua kênh)"
+  },
+  {
+   "layer": "/^(GIAO THONG|TTLL PP|HTKT_CD_Tuyen 110)$/",
+   "kind": "point",
+   "action": "drop",
+   "why": "điểm chèn lẻ trên layer tuyến (không mang dữ liệu)"
+  },
+  {
+   "drawing": "12.BD SDD",
+   "layer": "Hatch-dat hh - nong thon",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "DAT_KXD_Honhop",
+   "color": "#cc3300",
+   "why": "hatch cam 'đất hỗn hợp nông thôn' của bản sử dụng đất 2050 → Đất hỗn hợp (ACI 22, Phụ lục I)",
+   "look": true
+  },
+  {
+   "drawing": "12.BD SDD",
+   "layer": "SDD - KHU O - HATCH",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "DAT_KXD_Dancunongthon",
+   "color": "#7f7f3f",
+   "why": "hatch 'khu ở' — đất ở nông thôn (ACI 57)",
+   "look": true
+  },
+  {
+   "layer": "nen",
+   "kind": "polygon",
+   "action": "drop",
+   "why": "3 hatch nhỏ của nền khảo sát"
+  },
+  {
+   "drawing": "2.BDRGVAPVLQH",
+   "layer": "GT trong qh tinh",
+   "action": "drop",
+   "why": "giao thông của sơ đồ vị trí (tỷ lệ nhỏ) — không phải dữ liệu đồ án"
+  },
+  {
+   "drawing": "4.BD DINHHUONG",
+   "layer": "/^(SDD.*HATCH|SDD- Đất ở-xdm|Hatch-dat hh - nong thon|SĐKG-THS-Update\\$0\\$(NTM-Dat o QH|cập nhật)|hien trang|PHAN LO|PDF_RANH PHAN KHU|CX-HLBV|10|18)$/",
+   "action": "drop",
+   "why": "hatch/viền sử dụng đất chép từ bản sử dụng đất (đất ở xây mới, lúa, hỗn hợp, canh tác, cây xanh hành lang…) — vùng đất lấy từ bản đồ sử dụng đất 2050",
+   "look": true
+  },
+  {
+   "drawing": "6.BĐINHHUONG",
+   "layer": "/^(SDD.*HATCH|SDD- Đất ở-xdm|Hatch-dat hh - nong thon|SĐKG-THS-Update\\$0\\$(NTM-Dat o QH|cập nhật)|hien trang|PHAN LO|PDF_RANH PHAN KHU|CX-HLBV|10|18)$/",
+   "action": "drop",
+   "why": "hatch/viền sử dụng đất chép từ bản sử dụng đất (đất ở xây mới, lúa, hỗn hợp, canh tác, cây xanh hành lang…) — vùng đất lấy từ bản đồ sử dụng đất 2050",
+   "look": true
+  },
+  {
+   "layer": "KE BE TONG",
+   "kind": "polyline",
+   "drawing": "3.BD HIENTRANG",
+   "action": "keep",
+   "to": "NEN_Diahinh_Khaosat",
+   "why": "nét đo đạc khảo sát (bờ, rào, ranh: kiểu nét RANH/FENCELINE2/RAOKEM/MON; 3.844 km) — nền địa hình của bản hiện trạng",
+   "look": true
+  },
+  {
+   "layer": "KE BE TONG",
+   "kind": "polyline",
+   "action": "drop",
+   "why": "~990.000 nét ngắn (trung vị 0,6 m) = ký hiệu cây khảo sát nổ ra từ block; ở các bản quy hoạch là nền khảo sát chép lại, quá dày để làm nền"
+  },
+  {
+   "layer": "KE BE TONG",
+   "kind": "polygon",
+   "action": "drop",
+   "why": "mảnh hatch 0,09 m² của ký hiệu khảo sát"
+  },
+  {
+   "layer": "KE BE TONG",
+   "kind": "point",
+   "action": "drop",
+   "why": "điểm chèn ký hiệu khảo sát, không có cao độ"
+  },
+  {
+   "layer": "KE BE TONG",
+   "kind": "text",
+   "action": "drop",
+   "why": "chữ khảo sát lặp (\"T\" 9.682, \".\" 3.009, nhãn RUỘNG LÚA/AO… trùng KS_GhiChu của bản hiện trạng)"
+  },
+  {
+   "layer": "KS_GhiChu",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "nhãn loại đất từng khoanh (AO, RUỘNG LÚA, HOA MÀU, CÂY TẠP…) và tên đường của bản đo khảo sát",
+   "look": true
+  },
+  {
+   "layer": "CAODO",
+   "kind": "text",
+   "action": "keep",
+   "to": "NEN_Diahinh_Caodo",
+   "why": "cao độ điểm đo (\"2,27\") — nền địa hình"
+  },
+  {
+   "layer": "nen",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Giaithua",
+   "why": "nền địa chính/đo đạc (thửa, \"đường đất\", \"khu đo tỷ lệ 1/1000\"; 54.000 nét nâu, 2.744 km) — phóng to bản 12"
+  },
+  {
+   "layer": "nen",
+   "kind": "text",
+   "action": "keep",
+   "to": "NEN_Giaithua_Chu",
+   "why": "chữ của nền địa chính (đường đất, kênh, khu đo tỷ lệ…)"
+  },
+  {
+   "layer": "5",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Giaithua",
+   "why": "đường thửa địa chính (xám, 2.663 nét, 415 km)"
+  },
+  {
+   "layer": "30",
+   "kind": "polyline",
+   "drawing": "3.BD HIENTRANG",
+   "action": "keep",
+   "to": "NEN_Giaithua",
+   "why": "đường thửa địa chính của bản hiện trạng (3.425 nét trắng, 1.970 km; số thửa/mã loại đất ở layer 32–37, 54, 59, 60)"
+  },
+  {
+   "layer": "/^(7|32|33|35|36|37|54|59|60)$/",
+   "kind": "text",
+   "action": "keep",
+   "to": "NEN_Giaithua_Chu",
+   "why": "chữ địa chính: số thửa, diện tích, mã loại đất (CLN, BHK, NTS, ONT…), mã đối tượng sử dụng (CNV, TCQ…)"
+  },
+  {
+   "layer": "/^(kenh|21|22)$/",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "mép bờ kênh, rạch (nét xám/xanh chạy dọc kênh, nhãn \"kênh\", \"rạch\") — nền địa hình, không phải viền thửa"
+  },
+  {
+   "layer": "/^(DUONG_DIEN|block-kihieu)$/",
+   "kind": "polyline",
+   "drawing": "3.BD HIENTRANG",
+   "action": "keep",
+   "to": "HTKT_CD_Duongday",
+   "why": "ký hiệu cột điện + mũi tên hướng đường dây (\"<<-o->>\" dọc đường; 14.517 nét) — đường dây hiện trạng, chưa rõ cấp điện áp",
+   "look": true
+  },
+  {
+   "layer": "/^(DUONG_DIEN|block-kihieu)$/",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Cotdien",
+   "why": "ký hiệu cột điện hiện trạng của nền khảo sát chép sang bản quy hoạch — giữ làm nền, không phải mạng điện quy hoạch"
+  },
+  {
+   "layer": "Level 10",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_ap",
+   "why": "ranh ấp (nét HIDDEN xám dài 5–7 km, kèm nhãn \"Lạc Sơn DT: 7,52 Km2\")",
+   "look": true
+  },
+  {
+   "layer": "Level 10",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Ten_Diadanh",
+   "why": "tên ấp kèm diện tích (\"Lạc Sơn DT: 7,52 Km2\")"
+  },
+  {
+   "layer": "RANHAP",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_ap",
+   "why": "ranh ấp (9 nét hồng rộng 5 m) — không phải ranh cấp cơ sở",
+   "look": true
+  },
+  {
+   "drawing": "8.BDDINHHUONG - CAPDIEN",
+   "layer": "eTRAMD",
+   "action": "keep",
+   "to": "HTKT_CD_Trambienap",
+   "why": "ký hiệu trạm biến áp (ô vuông lồng + tam giác) — dữ liệu của bản đồ cấp điện"
+  },
+  {
+   "drawing": "8.BDDINHHUONG - CAPDIEN",
+   "layer": "/^(EK220HH|EK500HH|EK220-15)$/",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_CD_Duongday220kV",
+   "why": "đường dây cao thế đi qua (kiểu nét DUYEN1/2) — giữ theo quy tắc điện áp",
+   "look": true
+  },
+  {
+   "drawing": "9.BD DINHHUONG - THONGTINLL",
+   "layer": "TTLL PP",
+   "action": "keep",
+   "to": "HTKT_TTLL_Tuyencap",
+   "why": "tuyến cáp thông tin (kiểu nét TTLL8/CENTER)"
+  },
+  {
+   "drawing": "9.BD DINHHUONG - THONGTINLL",
+   "layer": "QH-TT",
+   "action": "keep",
+   "to": "HTKT_TTLL_Tuyencap",
+   "why": "tuyến cáp thông tin quy hoạch (kiểu nét CAP-TT)"
+  },
+  {
+   "drawing": "9.BD DINHHUONG - THONGTINLL",
+   "layer": "TTLL",
+   "action": "keep",
+   "to": "HTKT_TTLL_Congtrinh",
+   "why": "ký hiệu công trình bưu chính viễn thông",
+   "look": true
+  },
+  {
+   "layer": "/^(eTRAMD|EK220HH|EK500HH|EK220-15)$/",
+   "action": "drop",
+   "why": "trạm/đường dây điện chép sang bản đồ khác (thoát nước, cấp nước, TTLL, không gian) — dữ liệu điện lấy từ bản đồ cấp điện"
+  },
+  {
+   "layer": "39",
+   "action": "drop",
+   "why": "đường dẫn ghi chú (nét gãy có dấu +) — không phải tuyến ống/đường dây"
+  },
+  {
+   "layer": "/^(00-VONGTRONCHITIEU|VONG_CT)$/",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KHUNG_Chitieu",
+   "why": "vòng tròn chỉ tiêu ô quy hoạch — ký hiệu trình bày, không phải tuyến hạ tầng"
+  },
+  {
+   "layer": "/^(00-VONGTRONCHITIEU|VONG_CT)$/",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "chữ trong vòng tròn chỉ tiêu (ký hiệu ô, diện tích, mật độ)"
+  },
+  {
+   "layer": "/^SĐKG-THS-Update\\$0\\$(Level 39|G-CHU)$/",
+   "kind": "polyline",
+   "action": "drop",
+   "why": "lưới / nét ghi chú của bản ghép Thạnh Hòa Sơn — như layer Level 39 (sơ đồ ghép mảnh)"
+  },
+  {
+   "layer": "ranh -ddc-mới",
+   "action": "keep",
+   "to": "KHUNG_Ranh_Diemdancu",
+   "why": "ranh điểm dân cư mới (nét đứt xanh rộng 9 m) — ký hiệu trình bày của đồ án, không có lớp TT16 tương ứng; giữ để nhìn",
+   "look": true
+  },
+  {
+   "layer": "49",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KHUNG_Hanhlang",
+   "why": "dải nét đứt rộng 30 m dọc kênh/đường — hành lang (bảo vệ/cách ly), không có lớp TT16 tương ứng; giữ để nhìn",
+   "look": true
+  },
+  {
+   "drawing": "6.BĐINHHUONG-GIAOTHONG",
+   "layer": "CAU",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Cau",
+   "why": "ký hiệu cầu nhỏ qua kênh"
+  },
+  {
+   "drawing": "4.BD DINHHUONG",
+   "layer": "CAU",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Cau",
+   "why": "ký hiệu cầu nhỏ qua kênh"
+  },
+  {
+   "layer": "CAU",
+   "action": "drop",
+   "why": "ký hiệu cầu chép sang bản đồ hạ tầng — lấy ở bản đồ giao thông"
+  },
+  {
+   "drawing": "5.CAODONEN",
+   "layer": "/^(30|45|4|SDD - LUA - HATCH|SDD - CAY CN LAU NAM - HATCH)$/",
+   "action": "drop",
+   "why": "viền thửa / hatch đất chép sang bản đồ thoát nước — nền, không phải tuyến thoát nước"
+  },
+  {
+   "drawing": "7.BDDINHHUONG - CAPNUOC",
+   "layer": "/^(30|45|4|SDD - LUA - HATCH)$/",
+   "action": "drop",
+   "why": "viền thửa / hatch đất chép sang bản đồ cấp nước — không phải ống cấp nước"
+  },
+  {
+   "drawing": "8.BDDINHHUONG - CAPDIEN",
+   "layer": "/^(30|45|4|SDD - LUA - HATCH)$/",
+   "action": "drop",
+   "why": "viền thửa / hatch đất chép sang bản đồ cấp điện — không phải đường dây"
+  },
+  {
+   "drawing": "9.BD DINHHUONG - THONGTINLL",
+   "layer": "/^(30|45|4|SDD - LUA - HATCH)$/",
+   "action": "drop",
+   "why": "viền thửa / hatch đất chép sang bản đồ TTLL — không phải tuyến cáp"
+  },
+  {
+   "layer": "/^(30|45|4)$/",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "why": "viền thửa/khu dân cư, mép đường (nét mảnh) — giữ nét gốc, vùng lấy từ hatch",
+   "look": true
+  }
+ ]
+}

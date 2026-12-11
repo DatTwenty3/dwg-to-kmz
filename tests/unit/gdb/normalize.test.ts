@@ -10,6 +10,7 @@ import { buildSchemaGpkg } from '@/lib/gdb/schemaGpkg';
 import { TT16_SCHEMA } from '@/lib/gdb/tt16Schema';
 import { auditGdbs, fixSourceTopology } from '@/lib/gdb/topologyCheck';
 import { landUseOfAppendixName } from '@/lib/dwg2gdb/tt16Symbols';
+import { placeFromReport } from '@/lib/gdb/planPlace';
 import { readTable } from '@/lib/gdb';
 import initSqlJs from 'sql.js';
 import { FIXTURE_HAMGIANG, FIXTURE_HOSOGIS } from '../fixtures';
@@ -92,7 +93,8 @@ async function normalizeFixture(dir: string, tag: string) {
   }
   // Topology fixed first, as the worker does: changed classes are read from GeoJSON (zipped, opened with the rest).
   const t1 = Date.now();
-  const topo = fixSourceTopology(sources);
+  const diaDiem = placeFromReport(before, '86') ?? 'Xã thử nghiệm, tỉnh Vĩnh Long';
+  const topo = fixSourceTopology(sources, { diaDiem });
   const topoMs = Date.now() - t1;
   for (const s of sources) s.topology = topo.overrides.get(s.key);
   for (const l of topo.layers) {
@@ -101,7 +103,7 @@ async function normalizeFixture(dir: string, tag: string) {
     writeFileSync(`${work}/in/${l.fileName}.zip`, await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
     paths.push(`${work}/in/${l.fileName}.zip`);
   }
-  const plan = planNormalization(sources, OPTS);
+  const plan = planNormalization(sources, { ...OPTS, diaDiem });
   const SQL = await initSqlJs();
   for (const db of plan.schemas) {
     const zip = new JSZip();
@@ -187,7 +189,7 @@ describe('topology fixed by the normalisation', () => {
       return { name, dataset, nlt };
     };
     const layers = [
-      layer('RanhGioiQuyHoach_A', 'ViTriRanhGioi', 'MULTIPOLYGON', [{ type: 'Feature', properties: { phanLoai: 'Ranh', ngayQDQH: '2025-03-04T00:00:00' }, geometry: { type: 'MultiPolygon', coordinates: sq(0, 0, 500, 500) } }]),
+      layer('RanhGioiQuyHoach_A', 'ViTriRanhGioi', 'MULTIPOLYGON', [{ type: 'Feature', properties: { phanLoai: 'Ranh', diaDiemQH: '', ngayQDQH: '2025-03-04T00:00:00' }, geometry: { type: 'MultiPolygon', coordinates: sq(0, 0, 500, 500) } }]),
       layer('ChucNangSuDungDat_A', 'QuyHoachSuDungDat', 'MULTIPOLYGON', [
         { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'Lô A', danSo: 120 }, geometry: { type: 'MultiPolygon', coordinates: sq(10, 10, 110, 110) } },
         { type: 'Feature', properties: { phanLoai: 'Đất ở', tenDoiTuong: 'NHÀ PHƯƠNG THẠNHÏ', danSo: 80 }, geometry: { type: 'MultiPolygon', coordinates: sq(100, 10, 200, 110) } },
@@ -208,8 +210,10 @@ describe('topology fixed by the normalisation', () => {
     const sources: NormalizeSource[] = [{ key: 's0', name: 'QuyHoach.gdb', database: 'QuyHoach', catalog: await readCatalog(g) }];
     expect((await auditGdbs([g])).map((r) => r.note)).toEqual([expect.stringMatching(/ChucNangSuDungDat_A: 1 cặp vùng chồng nhau.*MangLuoiGiaoThongDuongBo_L: 1 đối tượng ra ngoài ranh, 1 đầu đường/)]);
 
-    const topo = fixSourceTopology(sources);
-    expect(topo.layers.map((l) => l.cls).sort()).toEqual(['ChucNangSuDungDat_A', 'MangLuoiGiaoThongDuongBo_L']);
+    // The boundary is rewritten for its empty diaDiem (read under its old name).
+    const topo = fixSourceTopology(sources, { diaDiem: 'Xã Ngũ Lạc, tỉnh Vĩnh Long' });
+    expect(topo.layers.map((l) => l.cls).sort()).toEqual(['ChucNangSuDungDat_A', 'MangLuoiGiaoThongDuongBo_L', 'RanhGioiQuyHoach_A']);
+    expect(topo.notes.join(' | ')).toMatch(/điền diaDiem .* cho 1 ranh/);
     expect(topo.notes.join(' | ')).toMatch(/Khoét 1 vùng/);
     // Attributes as hosoquyhoach.gis.vn checks them: the empty name, the font error, phanLoai outside Phụ lục I.
     expect(topo.notes.join(' | ')).toMatch(/điền tenDoiTuong cho 1 .*đổi phanLoai của 3 .*sửa lỗi bảng mã font .* 1 đối tượng/);
@@ -225,7 +229,7 @@ describe('topology fixed by the normalisation', () => {
     }
     sources[0].topology = topo.overrides.get('s0');
     const plan = planNormalization(sources, { ...OPTS, createMissingDatabases: false });
-    expect(plan.steps.filter((s) => /^t[0-9]+$/.test(s.source)).map((s) => s.label).sort()).toEqual(['QuyHoachGiaoThong / MangLuoiGiaoThongDuongBo_L', 'QuyHoachSuDungDat / ChucNangSuDungDat_A']);
+    expect(plan.steps.filter((s) => /^t[0-9]+$/.test(s.source)).map((s) => s.label).sort()).toEqual(['QuyHoachGiaoThong / MangLuoiGiaoThongDuongBo_L', 'QuyHoachSuDungDat / ChucNangSuDungDat_A', 'ViTriRanhGioi / RanhGioiQuyHoach_A']);
     const SQL = await initSqlJs();
     const schema = new JSZip();
     schema.file(`${schemaKey('QuyHoach')}.gpkg`, buildSchemaGpkg(SQL, 'QuyHoach'));
@@ -252,6 +256,9 @@ describe('topology fixed by the normalisation', () => {
     expect(land.every((r) => landUseOfAppendixName(String(r.phanLoai)))).toBe(true);
     const ranh = [...cat.classes.find((c) => c.name === 'RanhGioiQuyHoach_A')!.rows()];
     expect(ranh).toHaveLength(1);
+    expect(ranh[0].diaDiem).toBe('Xã Ngũ Lạc, tỉnh Vĩnh Long');
+    expect(ranh[0]).not.toHaveProperty('diaDiemQH');
+    expect(Object.keys(land[0])).toContain('kyHieuOQH');
   }, 120_000);
 });
 

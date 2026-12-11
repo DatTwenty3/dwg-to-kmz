@@ -2,6 +2,7 @@
 import type { GdbClass, GdbCatalog, GdbSource } from './catalog';
 import { assessCrs, unionExtent, type CrsCheck } from './crs';
 import { schemaClass, type Tt16SchemaClass } from './tt16Schema';
+import { PLACE_CLASS, PLACE_FIELD } from './planPlace';
 import { catalogCheck } from '@/lib/dwg2gdb/infraNames';
 import { hasFontError, repairVietnamese } from '@/lib/text/repair';
 import {
@@ -13,6 +14,7 @@ import {
   TT16_FIELDS,
   TT16_PROJECT_EXT,
   type GeomCode,
+  type Tt16Field,
   type Tt16Database,
 } from './tt16';
 
@@ -37,6 +39,8 @@ export const RULE_HINT = {
   maDoiTuong: 'maDoiTuong = <maHoSoQH>-<Tên lớp>-<ObjectID>; maHoSoQH sai thì maDoiTuong cũng sai.',
   extra: 'Ngoài các trường của lớp trong mẫu cấu trúc dữ liệu của Bộ Xây dựng (6 trường quy định maThongTinQH, maHoSoQH, maDoiTuong, tenDoiTuong, phanLoai, ghiChu + các trường riêng của lớp) — không tính OBJECTID, Shape, Shape_Length, Shape_Area.',
   tenDoiTuong: 'tenDoiTuong là trường bắt buộc (bộ kiểm tra hồ sơ quy hoạch báo lỗi khi để trống). Nút "Chuẩn hóa TT16" điền tên mặc định theo phanLoai (hoặc tên lớp) cho đối tượng chưa có tên.',
+  diaDiem:
+    'diaDiem (địa điểm quy hoạch, vd. "Xã Ngũ Lạc, tỉnh Vĩnh Long") là trường bắt buộc của RanhGioiQuyHoach_A; mẫu cũ đặt tên là diaDiemQH. Nút "Chuẩn hóa TT16" đổi tên trường và điền địa điểm bạn nhập.',
   phanLoai:
     'phanLoai phải là tên ký hiệu trong Phụ lục I của Thông tư 16: loại đất theo bảng ký hiệu của Mục (2–7) của đồ án, hạ tầng theo Mục 8 ("Tuyến điện nổi", "Đường ống cấp nước", "Quốc lộ", "Tim đường"…). Nút "Chuẩn hóa TT16" đổi sang tên ký hiệu khi nhận ra được (nhãn cũ chuyển sang ghiChu).',
   font: 'Chữ còn lỗi bảng mã font (TCVN3/ABC hoặc VNI chưa chuyển sang Unicode, hay dấu thanh gõ thừa kiểu VNI như "THẠNHÏ"). Nút "Chuẩn hóa TT16" chuyển sang Unicode dựng sẵn.',
@@ -57,6 +61,8 @@ export interface FieldReport {
   name: string;
   alias: string;
   status: Status;
+  /** Độ dài quy định (TEXT). */
+  length: number;
   /** Tên/kiểu/độ dài thực tế. */
   actual: { name: string; type: string; length: number } | null;
   /** Số đối tượng có giá trị / tổng số. */
@@ -131,6 +137,7 @@ export function cellProblem(field: string, value: unknown, ctx: { oid: unknown; 
   if (f === 'mahosoqh') return !v ? 'Chưa nhập' : parseMaHoSo(v) ? null : 'Sai mẫu mã hồ sơ';
   if (f === 'mathongtinqh') return !v ? 'Chưa nhập' : parseMaThongTin(v) ? null : 'Sai mẫu mã thông tin quy hoạch (12 chữ số)';
   if (f === 'tendoituong' && !v) return 'Chưa nhập';
+  if (f === PLACE_FIELD.toLowerCase() && !v && ctx.className.toLowerCase() === PLACE_CLASS.toLowerCase()) return 'Chưa nhập';
   if (v && typeof value === 'string' && hasFontError(value)) return `Lỗi bảng mã font — đúng là "${repairVietnamese(value)}"`;
   if (f === 'phanloai' && v && !catalogCheck(ctx.className, v, null).ok) return 'Không theo tên ký hiệu Phụ lục I';
   if (f === 'madoituong') {
@@ -251,7 +258,17 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
   // The 6 required fields, with the length of the template class when it differs (phanLoai 50 in TenDonViHanhChinh_P).
   const tplField = new Map((template?.fields ?? []).map((f) => [f.name.toLowerCase(), f]));
   // A template class without one of them (HuongDi_L has no phanLoai) does not ask for it.
-  const wanted = TT16_FIELDS.filter((f) => !template || tplField.has(f.name.toLowerCase())).map((f) => ({ spec: { ...f, length: tplField.get(f.name.toLowerCase())?.length ?? f.length }, field: byLower.get(f.name.toLowerCase()) ?? null }));
+  const wanted: { spec: Tt16Field; field: (typeof cls.fields)[number] | null; old?: string }[] = [
+    ...TT16_FIELDS.filter((f) => !template || tplField.has(f.name.toLowerCase())).map((f) => ({ spec: { ...f, length: tplField.get(f.name.toLowerCase())?.length ?? f.length }, field: byLower.get(f.name.toLowerCase()) ?? null })),
+    // Fields the template asks for in this class only (diaDiem of the planning boundary); `old` = its name in the older template.
+    ...(template?.fields ?? [])
+      .filter((f) => f.required)
+      .map((f) => ({
+        spec: { name: f.name, alias: f.alias, length: f.length ?? 250, valueRequired: true },
+        field: byLower.get(f.name.toLowerCase()) ?? null,
+        old: f.formerly ? byLower.get(f.formerly.toLowerCase())?.name : undefined,
+      })),
+  ];
 
   // One pass over the rows for every value check.
   const filled = new Map<string, number>();
@@ -330,10 +347,10 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     }
   }
 
-  const fields: FieldReport[] = wanted.map(({ spec, field }) => {
+  const fields: FieldReport[] = wanted.map(({ spec, field, old }) => {
     const fi: Issue[] = [];
     if (!field) {
-      return { name: spec.name, alias: spec.alias, status: 'missing', actual: null, filled: null, issues: [{ level: 'error', text: `Thiếu trường bắt buộc (TEXT ${spec.length})` }] };
+      return { name: spec.name, alias: spec.alias, length: spec.length, status: 'missing', actual: null, filled: null, issues: [{ level: 'error', text: old ? `Thiếu trường bắt buộc — đang dùng tên cũ "${old}"` : `Thiếu trường bắt buộc (TEXT ${spec.length})`, hint: spec.name === PLACE_FIELD ? RULE_HINT.diaDiem : undefined }] };
     }
     if (field.name !== spec.name) fi.push({ level: 'warn', text: `Sai chữ hoa/thường — đúng là "${spec.name}"` });
     if (field.type !== 'string') fi.push({ level: 'error', text: `Kiểu ${field.type} — phải là TEXT (String)` });
@@ -342,7 +359,7 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     const n = filled.get(spec.name) ?? 0;
     const of = (k: number) => `${k.toLocaleString('vi-VN')}/${total.toLocaleString('vi-VN')} đối tượng`;
     if (spec.valueRequired && total > 0 && n < total)
-      fi.push({ level: 'error', text: `Chưa nhập — ${of(total - n)}`, hint: spec.name === 'tenDoiTuong' ? RULE_HINT.tenDoiTuong : undefined });
+      fi.push({ level: 'error', text: `Chưa nhập — ${of(total - n)}`, hint: spec.name === 'tenDoiTuong' ? RULE_HINT.tenDoiTuong : spec.name === PLACE_FIELD ? RULE_HINT.diaDiem : undefined });
     if (spec.name === 'phanLoai' && badPhanLoai) {
       const top = [...badPhanLoaiValues].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => v);
       fi.push({ level: 'warn', text: `Không theo tên ký hiệu Phụ lục I — ${of(badPhanLoai)}`, example: top.join('; '), hint: RULE_HINT.phanLoai });
@@ -362,6 +379,7 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     return {
       name: spec.name,
       alias: spec.alias,
+      length: spec.length,
       status: worst,
       actual: { name: field.name, type: field.type, length: field.length },
       filled: n,
@@ -369,9 +387,10 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     };
   });
 
-  const required = new Set(TT16_FIELDS.map((f) => f.name.toLowerCase()));
+  const required = new Set([...TT16_FIELDS, ...wanted.map((w) => w.spec)].map((f) => f.name.toLowerCase()));
+  const oldNames = new Set(wanted.flatMap((w) => (!w.field && w.old ? [w.old.toLowerCase()] : [])));
   const extraFields = cls.fields
-    .filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !required.has(f.name.toLowerCase()) && !tplField.has(f.name.toLowerCase()) && !SYSTEM_FIELDS.has(f.name.toLowerCase()))
+    .filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !required.has(f.name.toLowerCase()) && !tplField.has(f.name.toLowerCase()) && !oldNames.has(f.name.toLowerCase()) && !SYSTEM_FIELDS.has(f.name.toLowerCase()))
     .map((f) => f.name);
   // Reference classes may legitimately be empty (Chuẩn hóa TT16 creates them so): a note, not a warning.
   if (cls.rowCount === 0) issues.push({ level: 'info', text: 'Lớp rỗng (0 đối tượng)' });

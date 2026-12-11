@@ -76,6 +76,8 @@ export type DwgTt16Request =
       place: string | null;
       maHoSoQH: string;
       maThongTinQH: string;
+      /** "Địa điểm quy hoạch" (diaDiem of the planning boundary). */
+      diaDiem: string;
       createMissing: boolean;
       sourceInGhiChu: boolean;
       provinceCode: string | null;
@@ -340,7 +342,7 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
   const Gdal = await gdal();
 
   // Stage 1: GeoJSON → <CSDL>.gdb with the classes that have data.
-  const s1 = planStage1(built.classes, tt16Wkt(req.lon0, req.zone), { planUnit: planUnitFromTitle(req.projectTitle) });
+  const s1 = planStage1(built.classes, tt16Wkt(req.lon0, req.zone), { planUnit: planUnitFromTitle(req.projectTitle), provinceCode: req.provinceCode, diaDiem: req.diaDiem });
   const o1 = await openAll(
     Gdal,
     s1.inputs.map((i) => new File([i.json], i.fileName, { type: 'application/geo+json' })),
@@ -366,7 +368,7 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
     zips.push(await gdbZipFile(`s${i}`, gdbs[i].name, gdbs[i].files));
     sources.push({ key: `s${i}`, name: gdbs[i].name, database: gdbs[i].name.replace(/\.gdb$/i, ''), catalog: await readCatalog(gdbs[i]) });
   }
-  const plan = planNormalization(sources, { maHoSoQH: req.maHoSoQH, maThongTinQH: req.maThongTinQH, createMissingDatabases: req.createMissing });
+  const plan = planNormalization(sources, { maHoSoQH: req.maHoSoQH, maThongTinQH: req.maThongTinQH, diaDiem: req.diaDiem, createMissingDatabases: req.createMissing });
   const o2 = await openAll(Gdal, [...zips, ...(await schemaFiles(plan.schemas))], ['vsizip']);
   const p2 = nextPrefix('b');
   try {

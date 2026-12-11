@@ -14,6 +14,10 @@ export interface Tt16SchemaField {
   length?: number;
   /** Coded value domain name. */
   domain?: string;
+  /** Every feature must have a value (reported as an error, like the 6 fields of the circular). */
+  required?: boolean;
+  /** Name of the field in the Vĩnh Long template: still read from a source geodatabase. */
+  formerly?: string;
 }
 
 export interface Tt16SchemaClass {
@@ -43,7 +47,29 @@ export interface Tt16Schema {
   domains: Record<string, Record<string, Tt16Domain>>;
 }
 
-export const TT16_SCHEMA = schema as unknown as Tt16Schema;
+/**
+ * Where the template hosoquyhoach.gis.vn checks against is newer than the Vĩnh Long one the JSON is extracted from
+ * (read from its error report, Ngũ Lạc 12/2026; the newer template itself is not available):
+ *   - RanhGioiQuyHoach_A: "diaDiemQH" is now "diaDiem" and must be filled in;
+ *   - ChucNangSuDungDat_A of QuyHoach has "kyHieuOQH" (ký hiệu ô quy hoạch).
+ */
+export function newerTemplate(s: Tt16Schema): Tt16Schema {
+  const fieldsOf = (db: string, c: Tt16SchemaClass): Tt16SchemaField[] => {
+    if (c.name === 'RanhGioiQuyHoach_A')
+      return c.fields.map((f) => (f.name === 'diaDiemQH' ? { ...f, name: 'diaDiem', required: true, formerly: 'diaDiemQH' } : f));
+    if (c.name === 'ChucNangSuDungDat_A' && db === 'QuyHoach' && !c.fields.some((f) => f.name === 'kyHieuOQH'))
+      return c.fields.flatMap((f) => (f.name === 'kyHieuLoDat' ? [{ name: 'kyHieuOQH', alias: 'Ký hiệu ô quy hoạch', type: 'string' as const, length: 20 }, f] : [f]));
+    return c.fields;
+  };
+  return {
+    ...s,
+    databases: Object.fromEntries(
+      Object.entries(s.databases).map(([db, ds]) => [db, ds.map((d) => ({ ...d, classes: d.classes.map((c) => ({ ...c, fields: fieldsOf(db, c) })) }))]),
+    ),
+  };
+}
+
+export const TT16_SCHEMA = newerTemplate(schema as unknown as Tt16Schema);
 
 /** Schema of a class (exact or case-insensitive name), or null. */
 export function schemaClass(db: string, cls: string): (Tt16SchemaClass & { dataset: string }) | null {

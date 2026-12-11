@@ -3,6 +3,7 @@
 // (src/lib/gdb/normalize.ts) which adds every required group / class, the two codes and maDoiTuong — so the
 // result follows exactly the same rules as a normalised upload.
 import type { NormalizePlan, NormalizeStep } from '@/lib/gdb/normalize';
+import { PLACE_CLASS, PLACE_FIELD, placeName, unitName } from '@/lib/gdb/planPlace';
 import { domainCode, schemaClass } from '@/lib/gdb/tt16Schema';
 import type { ClassData, GeoJsonGeometry, GisFeature } from './features';
 import { LAND_USE_M1 } from './suggest';
@@ -51,13 +52,6 @@ export function templateAttributes(c: Pick<ClassData, 'db' | 'cls' | 'geom'>, f:
   return out;
 }
 
-/** "XÃ BÌNH PHÚ" → "xã Bình Phú". */
-function unitName(unit: string): string {
-  const words = unit.replace(/\s+/g, ' ').trim().normalize('NFC').toLocaleLowerCase('vi').split(' ');
-  const prefix = words[0] === 'thị' && words[1] === 'trấn' ? 2 : /^(xã|phường|đặc)$/.test(words[0]) ? (words[0] === 'đặc' ? 2 : 1) : 0;
-  return words.map((w, i) => (i < prefix ? w : w.charAt(0).toLocaleUpperCase('vi') + w.slice(1))).join(' ');
-}
-
 /**
  * tenDoiTuong of a feature the drawing gives no name for. hosoquyhoach.gis.vn reports an empty tenDoiTuong as an error
  * (a required field), so it gets the name of what it is: its phanLoai ("Đất trồng lúa", "Đường dây 22 kV"), the
@@ -75,10 +69,15 @@ export function defaultTenDoiTuong(c: Pick<ClassData, 'db' | 'cls'>, f: Pick<Gis
 export interface Stage1Options {
   /** Unit of the plan ("XÃ BÌNH PHÚ", planUnitFromTitle) — names the planning boundary. */
   planUnit?: string | null;
+  /** 2-digit code of its province, and the place of the plan ("Xã Ngũ Lạc, tỉnh Vĩnh Long") when the user entered it. */
+  provinceCode?: string | null;
+  diaDiem?: string | null;
 }
 
 /** GeoJSON text of a class (coordinates in VN-2000 metres; the CRS is assigned with -a_srs). */
 export function classGeoJson(c: ClassData, o: Stage1Options = {}): string {
+  // Required in the planning boundary; what the dossier says (title block + province), left empty when it does not.
+  const place = c.cls === PLACE_CLASS ? (o.diaDiem?.trim() ?? placeName(o.planUnit, o.provinceCode)) : null;
   return JSON.stringify({
     type: 'FeatureCollection',
     features: c.features.map((f, i) => ({
@@ -88,6 +87,7 @@ export function classGeoJson(c: ClassData, o: Stage1Options = {}): string {
         tenDoiTuong: f.tenDoiTuong?.trim() ? f.tenDoiTuong : defaultTenDoiTuong(c, f, o.planUnit),
         phanLoai: f.phanLoai ?? '',
         ghiChu: f.ghiChu ?? '',
+        ...(place ? { [PLACE_FIELD]: place } : {}),
         ...templateAttributes(c, f),
         ...f.attrs,
       },

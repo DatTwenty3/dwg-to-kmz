@@ -44,6 +44,9 @@ describe('phanLoai of land use = the symbol name of Phụ lục I', () => {
     expect(appendixName(7, 'Đất trồng cây hàng năm khác')).toBe('Đất trồng trọt khác');
     expect(appendixName(7, 'Đất xử lý chất thải')).toBe('Đất xử lý chất thải rắn');
     expect(landUseOfAppendixName('Đất trồng trọt khác')).toBe('Đất trồng cây hàng năm khác');
+    // Mục 7 has no symbol for perennial crops: they are drawn as its wider "Đất trồng trọt khác"; other Mục have none.
+    expect(appendixName(7, 'Đất trồng cây lâu năm')).toBe('Đất trồng trọt khác');
+    expect(appendixName(2, 'Đất trồng cây lâu năm')).toBeNull();
     expect(appendixName(7, 'Đất trồng cây lâu năm (không có trong Phụ lục)')).toBeNull();
   });
 

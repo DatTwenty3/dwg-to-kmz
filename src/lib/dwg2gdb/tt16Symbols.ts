@@ -40,6 +40,9 @@ export const symbolsOfSection = (n: number): Tt16Symbol[] => TT16_SYMBOLS.filter
 
 const isLandSymbol = (s: Tt16Symbol) => s.kind === 'A' && s.target === 'ChucNangSuDungDat_A' && !!s.landUse;
 
+/** Land uses covered by a wider symbol: Mục 7 (xã) draws every crop but rice as "Đất trồng trọt khác" (reported on 17 areas of Ngũ Lạc). */
+export const WIDER_SYMBOL: Record<string, string> = { 'Đất trồng cây lâu năm': 'Đất trồng trọt khác' };
+
 /**
  * phanLoai of a land-use area as hosoquyhoach.gis.vn checks it: the symbol name of Phụ lục I in the Mục the drawing
  * follows ("Đất trồng trọt khác" in Mục 7), not the ChucNangSuDungDatM1 label the colours are classified with ("Đất
@@ -47,8 +50,10 @@ const isLandSymbol = (s: Tt16Symbol) => s.kind === 'A' && s.target === 'ChucNang
  * (two symbols of a Mục can share one). null = the Mục has no symbol for it (the label stays).
  */
 export function appendixName(section: number, landUse: string, preferred?: string | null): string | null {
-  const own = symbolsOfSection(section).filter((s) => isLandSymbol(s) && s.landUse === landUse);
-  if (!own.length) return null;
+  const land = symbolsOfSection(section).filter(isLandSymbol);
+  const own = land.filter((s) => s.landUse === landUse);
+  // A land use the Mục has no symbol of its own for, inside a wider symbol of that Mục.
+  if (!own.length) return land.find((s) => s.name === WIDER_SYMBOL[landUse])?.name ?? null;
   return own.find((s) => s.name === preferred)?.name ?? own[0].name;
 }
 

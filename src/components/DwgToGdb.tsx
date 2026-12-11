@@ -82,7 +82,9 @@ import {
   IconX,
   IconXCircle,
 } from './icons';
-import PlanningCodeFields, { startDownload, usePlanningCodes } from './PlanningCodes';
+import { placeName } from '@/lib/gdb/planPlace';
+import { planUnitFromTitle } from '@/lib/dwg2gdb/qgis';
+import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes } from './PlanningCodes';
 
 type Picked = { path: string; file: File };
 type Loaded = Extract<DwgTt16Response, { type: 'loaded' }>;
@@ -156,6 +158,7 @@ type View = 'review' | 'mapped' | 'all';
 type ExportOptions = {
   maHoSoQH: string;
   maThongTinQH: string;
+  diaDiem: string;
   createMissing: boolean;
   sourceInGhiChu: boolean;
   dxf: boolean;
@@ -1555,6 +1558,7 @@ ${cm.reason}` : ''}`}>
           cadExcludedCount={cadExcludedCount}
           leftOut={drawings.filter((d) => roleById(d.role).db && !d.included && d.inside > 0).map((d) => d.name.replace(/\.(dwg|dxf)$/i, ''))}
           defaultName={data.projectName ?? 'DoAnQuyHoach'}
+          defaultPlace={placeName(planUnitFromTitle(data.projectTitle), provinceCode) ?? ''}
           summary={coverage.classes ?? exportSummary(rows, mapping, new Set(included.map((d) => d.id)))}
           coverage={coverage}
           onStart={startExport}
@@ -1655,6 +1659,7 @@ function ExportDialog({
   summary,
   coverage,
   defaultName,
+  defaultPlace,
   onStart,
   onClose,
   onOpenChecker,
@@ -1675,6 +1680,8 @@ function ExportDialog({
   summary: [string, number][];
   coverage: { report: CoverageReport | null; classes: [string, number][] | null; loading: boolean };
   defaultName: string;
+  /** "Xã Ngũ Lạc, tỉnh Vĩnh Long" from the title block, '' when it does not say. */
+  defaultPlace: string;
   onStart: (o: ExportOptions) => void;
   onClose: () => void;
   onOpenChecker: (zip: Blob, name: string) => void;
@@ -1686,6 +1693,7 @@ function ExportDialog({
   const [withQgz, setWithQgz] = useState(true);
   const [withCad, setWithCad] = useState(true);
   const [projectName, setProjectName] = useState(defaultName);
+  const [diaDiem, setDiaDiem] = useState(defaultPlace);
   const { progress, result, error } = state;
   const running = !!progress && !result && !error;
   const [urls, setUrls] = useState<{ zip: string; dxf: string | null } | null>(null);
@@ -1731,6 +1739,7 @@ function ExportDialog({
           {!result && (
             <div className="space-y-4">
               <PlanningCodeFields codes={codes} provinceCode={provinceCode} disabled={running} />
+              <PlaceField value={diaDiem} onChange={setDiaDiem} disabled={running} />
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="ui-check mt-0.5" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} disabled={running} />
                 <span className="text-zinc-700">
@@ -1951,6 +1960,7 @@ function ExportDialog({
                 onClick={() =>
                   onStart({
                     maHoSoQH: codes.maHoSo.trim(),
+                    diaDiem: diaDiem.trim(),
                     maThongTinQH: codes.maTT.trim(),
                     createMissing,
                     sourceInGhiChu,

@@ -13,7 +13,7 @@ import { domainCode } from '@/lib/gdb/tt16Schema';
 import { entryFor, targetOption, type MappingEntry, type ReassignEntry } from './template';
 import { mergeOverlappingAreas } from './overlap';
 import { fixTopology, topologyNotes } from './topology';
-import { appendixName, symbolsOfSection, type Tt16Symbol } from './tt16Symbols';
+import { appendixName, symbolsOfSection, WIDER_SYMBOL, type Tt16Symbol } from './tt16Symbols';
 import { infraNames, renameStyles } from './infraNames';
 
 export type GeoJsonGeometry =
@@ -605,9 +605,12 @@ export function appendixNames(classes: ClassData[]): number {
   for (const c of classes) {
     if (c.cls !== 'ChucNangSuDungDat_A') continue;
     const to = new Map<string, string>();
+    // A category without a symbol of its own (cây lâu năm in Mục 7) is read in the Mục of the others.
+    const section = c.styles.find((s) => s.symbol)?.symbol?.section;
     for (const s of c.styles) {
-      if (!s.phanLoai || !s.symbol) continue;
-      const name = appendixName(s.symbol.section, s.phanLoai, s.symbol.name);
+      const own = s.symbol?.section ?? section;
+      if (!s.phanLoai || own === undefined) continue;
+      const name = appendixName(own, s.phanLoai, s.symbol?.name);
       if (name && name !== s.phanLoai) to.set(s.phanLoai, name);
     }
     if (!to.size) continue;
@@ -615,6 +618,8 @@ export function appendixNames(classes: ClassData[]): number {
       const name = f.phanLoai ? to.get(f.phanLoai) : undefined;
       if (!name) continue;
       f.landUse = f.phanLoai!;
+      // A wider symbol says less than the label did: the label is kept in ghiChu.
+      if (WIDER_SYMBOL[f.landUse] === name) f.ghiChu = f.ghiChu ? `${f.landUse} · ${f.ghiChu}`.slice(0, 250) : f.landUse;
       f.phanLoai = name;
       renamed++;
     }

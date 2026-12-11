@@ -7,7 +7,7 @@
 // fields of the template made for it (dienThe, capDienThe, loaiChatLieuTraiMat…), and the old label to ghiChu.
 import { domainCode, domainLabels } from '@/lib/gdb/tt16Schema';
 import type { CategoryStyle, ClassData, GisFeature } from './features';
-import { appendixName, landUseOfAppendixName, symbolsOfSection } from './tt16Symbols';
+import { appendixName, landUseOfAppendixName, symbolsOfSection, WIDER_SYMBOL } from './tt16Symbols';
 
 /** Every name the rules below write (the Mục 8 legend entries used). */
 export const MUC8_NAMES = [
@@ -338,11 +338,30 @@ export function renameStyles(styles: CategoryStyle[], to: Map<string, string>): 
     const key = p ?? '';
     const old = merged.get(key);
     if (!old) merged.set(key, { ...s, phanLoai: p });
-    else if (s.count > old.count) merged.set(key, { ...s, phanLoai: p, count: s.count + old.count });
-    else old.count += s.count;
+    else {
+      const [most, other] = s.count > old.count ? [s, old] : [old, s];
+      // The symbol (SVG hatch) of whichever has one: a label Phụ lục I does not draw joins one it does.
+      const symbol = most.symbol ?? other.symbol;
+      merged.set(key, { ...most, ...(symbol ? { symbol } : {}), phanLoai: p, count: s.count + old.count });
+    }
   }
   return [...merged.values()];
 }
+
+/**
+ * Land-use labels no Mục names like this that hosoquyhoach.gis.vn accepts all the same (Ngũ Lạc, 12/2026: all of them
+ * present, none reported — only "Đất trồng cây lâu năm" was).
+ */
+const ACCEPTED_LAND: ReadonlySet<string> = new Set([
+  'Đất giao thông',
+  'Đất cây xanh chuyên dụng',
+  'Đất cây xanh sử dụng công cộng',
+  'Đất hỗn hợp',
+  'Đất cơ quan, trụ sở',
+  'Đất giáo dục',
+  'Đất y tế',
+  'Đất di tích, danh thắng',
+]);
 
 /**
  * phanLoai against the legend of Phụ lục I, as /kiem-tra reports it and Chuẩn hóa TT16 fixes it. `ok` = the class has
@@ -355,6 +374,7 @@ export function catalogCheck(cls: string, value: string, landSection: number | n
   if (cls === 'ChucNangSuDungDat_A') {
     if (landUseOfAppendixName(v)) return { ok: true, to: null };
     const name = landSection ? appendixName(landSection, v) : null;
+    if (!name && ACCEPTED_LAND.has(v)) return { ok: true, to: null };
     return { ok: false, to: name ? { phanLoai: name } : null };
   }
   const r = muc8Name(cls, v);
@@ -365,10 +385,14 @@ export function catalogCheck(cls: string, value: string, landSection: number | n
 
 /** The Mục whose land-use legend names most of these labels (Chuẩn hóa TT16 of a geodatabase: no drawing, no colours). */
 export function landSectionOf(labels: Iterable<string>): number | null {
+  const all = [...labels].map((l) => l.trim());
   const votes = new Map<number, number>();
-  for (const l of labels) {
-    for (const s of [7, 6, 5, 4, 3, 2]) {
-      if (appendixName(s, l.trim()) || symbolsOfSection(s).some((x) => x.name === l.trim())) votes.set(s, (votes.get(s) ?? 0) + 1);
+  // A label only drawn by a wider symbol (cây lâu năm in Mục 7) says nothing of the Mục, unless there is nothing else.
+  for (const wider of [false, true]) {
+    if (votes.size) break;
+    for (const l of all) {
+      if ((l in WIDER_SYMBOL) !== wider) continue;
+      for (const s of [7, 6, 5, 4, 3, 2]) if (appendixName(s, l) || symbolsOfSection(s).some((x) => x.name === l)) votes.set(s, (votes.get(s) ?? 0) + 1);
     }
   }
   let best: number | null = null;

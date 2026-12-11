@@ -47,7 +47,7 @@ async function normalize(req: NormalizeRequest) {
   }
   // Topology fixed with the export's rules before writing: the classes whose shapes change are read from GeoJSON.
   post({ type: 'progress', stage: 'Rà soát và sửa topology', done: 0, total: 1 });
-  const topo = fixSourceTopology(sources);
+  const topo = fixSourceTopology(sources, { diaDiem: req.options.diaDiem });
   for (const s of sources) s.topology = topo.overrides.get(s.key);
   const topoFiles = await Promise.all(topo.layers.map((l) => geojsonZipFile(l.fileName, l.json)));
   const plan = planNormalization(sources, req.options);

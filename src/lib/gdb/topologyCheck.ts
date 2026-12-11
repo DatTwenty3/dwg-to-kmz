@@ -14,6 +14,7 @@ import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './c
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
 import type { GdbValue } from './filegdb';
 import { sameSr } from './normalize';
+import { PLACE_CLASS, PLACE_FIELD, PLACE_FIELD_OLD } from './planPlace';
 import { decodeShape, groupRings } from './shape';
 
 const text = (v: unknown) => (v == null || v === '' ? null : String(v));
@@ -65,6 +66,19 @@ function fixAttributes(meta: GdbClass, row: Record<string, GdbValue> | undefined
   if (!font && !renamed && !filled) return null;
   const p = kind ? out[kind.name] : null;
   return { row: out, phanLoai: typeof p === 'string' && p.trim() ? p.trim() : null, font, renamed };
+}
+
+/** The boundary's empty diaDiem: the old field's value (diaDiemQH), else the place the user entered (null = nothing to fill). */
+function fillPlace(meta: GdbClass, row: Record<string, GdbValue> | undefined, place: string | null | undefined): Record<string, GdbValue> | null {
+  if (!row || meta.name.toLowerCase() !== PLACE_CLASS.toLowerCase()) return null;
+  const field = (n: string) => meta.fields.find((f) => f.type === 'string' && f.name.toLowerCase() === n.toLowerCase());
+  const own = field(PLACE_FIELD);
+  const old = field(PLACE_FIELD_OLD);
+  const to = own ?? old;
+  const value = (f: typeof own) => (f ? String(row[f.name] ?? '').trim() : '');
+  if (!to || value(to)) return null;
+  const v = value(old) || place?.trim();
+  return v ? { ...row, [to.name]: v.slice(0, to.length || 250) } : null;
 }
 
 /** phanLoai of a row (font repaired), '' when the class has none. */
@@ -255,7 +269,10 @@ const sameShape = (a: GisFeature['geometry'], b: GisFeature['geometry']) => a ==
  * QuyHoach bounding them all. Classes on another projection than the boundary are left as they are (they are
  * reprojected when written). Only the classes whose features change come back, as GeoJSON with every attribute.
  */
-export function fixSourceTopology(sources: { key: string; name: string; database: string | null; catalog: GdbCatalog }[]): SourceTopologyFix {
+export function fixSourceTopology(
+  sources: { key: string; name: string; database: string | null; catalog: GdbCatalog }[],
+  o: { diaDiem?: string | null } = {},
+): SourceTopologyFix {
   const read = sources.map((s) => {
     const classes = s.catalog.classes.map((c) => ({ meta: c, tc: classFeatures(c, true) })).filter((x): x is { meta: GdbClass; tc: TopologyClass } => !!x.tc);
     return { src: s, db: s.database ?? s.name.replace(/\.gdb$/i, ''), classes };
@@ -269,6 +286,7 @@ export function fixSourceTopology(sources: { key: string; name: string; database
   let named = 0;
   let renamed = 0;
   let repaired = 0;
+  let located = 0;
   // The Mục of the land-use legend the uploaded land classes speak (no drawing colours here): a vote over their labels.
   const landSection = landSectionOf(
     read.flatMap((r) => r.classes.filter((c) => c.meta.name === 'ChucNangSuDungDat_A').flatMap((c) => c.tc.features.map((f) => labelOf(c.meta, (f as RowFeature).row)))),
@@ -278,14 +296,21 @@ export function fixSourceTopology(sources: { key: string; name: string; database
     if (!usable.some((c) => c.tc.features.length)) continue;
     // Attributes first (font errors, phanLoai as Phụ lục I): the topology rules compare phanLoai — two lines of one
     // network drawn over each other are a duplicate only once they carry the same name.
-    const touched = new Set<RowFeature>();
+    // By row, not by feature: fixTopology may hand back a copy of a feature (an area put on the grid), its row along.
+    const touched = new Set<RowFeature['row']>();
     for (const c of usable) {
       for (const f of c.tc.features as RowFeature[]) {
+        const placed = fillPlace(c.meta, f.row, o.diaDiem);
+        if (placed) {
+          f.row = placed;
+          touched.add(f.row);
+          located++;
+        }
         const fix = fixAttributes(c.meta, f.row, r.db, landSection);
         if (!fix) continue;
         f.row = fix.row;
         f.phanLoai = fix.phanLoai;
-        touched.add(f);
+        touched.add(f.row);
         if (fix.font) repaired++;
         if (fix.renamed) renamed++;
       }
@@ -305,7 +330,7 @@ export function fixSourceTopology(sources: { key: string; name: string; database
       const nameField = c.meta.fields.find((f) => f.name.toLowerCase() === 'tendoituong' && f.type === 'string')?.name;
       const kindField = c.meta.fields.find((f) => f.name.toLowerCase() === 'phanloai' && f.type === 'string')?.name;
       const unnamed = (f: RowFeature) => !!nameField && !!f.row && !String(f.row[nameField] ?? '').trim();
-      const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry) || unnamed(f) || touched.has(f));
+      const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry) || unnamed(f) || touched.has(f.row));
       if (!changed) continue;
       const keep = c.meta.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !/^shape_(length|area)$/i.test(f.name));
       // A feature split by the fix (separate polygons, a road cut at a crossing) keeps its OBJECTID on its first piece;
@@ -352,7 +377,9 @@ export function fixSourceTopology(sources: { key: string; name: string; database
     if (repaired) notes.push(`${r.db}: sửa lỗi bảng mã font (TCVN3/VNI) ở ${repaired} đối tượng`);
     named = 0;
     renamed = 0;
+    if (located) notes.push(`${r.db}: điền diaDiem (địa điểm quy hoạch) cho ${located} ranh quy hoạch`);
     repaired = 0;
+    located = 0;
     const skipped = r.classes.length - usable.length;
     if (skipped) notes.push(`${r.db}: ${skipped} lớp khác hệ tọa độ với ranh quy hoạch — chưa sửa topology`);
   }

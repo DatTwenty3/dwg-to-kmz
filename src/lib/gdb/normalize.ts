@@ -13,6 +13,7 @@
 //   - the coordinate system is the one of the data (its KTT), named like the template ("VN-2000_TM-3_105-30").
 import type { GdbCatalog, GdbClass } from './catalog';
 import { parseSr } from './check';
+import { PLACE_CLASS, PLACE_FIELD } from './planPlace';
 import { schemaTable } from './schemaGpkg';
 import { CLASS_NAME_RE, DATASET_NAME_RE, parseMaThongTin, TT16_DATABASES, TT16_FIELDS, type GeomCode, type Tt16Database } from './tt16';
 import { TT16_SCHEMA, TT16_XY, tt16Wkt, type Tt16SchemaClass } from './tt16Schema';
@@ -24,6 +25,8 @@ export interface NormalizeOptions {
   maThongTinQH: string;
   /** Also create the databases that were not uploaded (template structure only). */
   createMissingDatabases: boolean;
+  /** "Địa điểm quy hoạch" of the planning boundary (planPlace.ts): the dialog shows the source's own value, so what it sends wins. Empty: the source's value is kept. */
+  diaDiem?: string | null;
 }
 
 /** A source geodatabase to normalize. */
@@ -145,13 +148,14 @@ function defaultValue(db: string, field: string, geom: GeomCode): string | null 
 function templateSelect(spec: Tt16SchemaClass, cls: GdbClass, db: string, o: NormalizeOptions): string {
   const byLower = new Map(cls.fields.map((f) => [f.name.toLowerCase(), f]));
   const fixed = codeValues(db, spec.name, o);
+  const entered: Record<string, string> = spec.name === PLACE_CLASS && o.diaDiem?.trim() ? { [PLACE_FIELD]: lit(o.diaDiem.trim()) } : {};
   const cols: string[] = [];
   for (const f of spec.fields) {
-    const src = byLower.get(f.name.toLowerCase());
+    const src = byLower.get(f.name.toLowerCase()) ?? (f.formerly ? byLower.get(f.formerly.toLowerCase()) : undefined);
     // dienTich of an area is always its shape's area (hosoquyhoach.gis.vn reports a written area that differs as an
     // error; a source value is often the drawing's before the topology fix, or wrong).
     const measured = f.name === 'dienTich' && spec.geom === 'A' ? 'OGR_GEOM_AREA' : null;
-    const value = fixed[f.name] ?? measured ?? (src && src.type !== 'geometry' && src.type !== 'objectid' ? ident(src.name) : defaultValue(db, f.name, spec.geom));
+    const value = fixed[f.name] ?? entered[f.name] ?? measured ?? (src && src.type !== 'geometry' && src.type !== 'objectid' ? ident(src.name) : defaultValue(db, f.name, spec.geom));
     if (value === null) continue;
     cols.push(f.type === 'string' ? `CAST(${value} AS character(${f.length ?? 255})) AS ${f.name}` : `${value} AS ${f.name}`);
   }
@@ -333,7 +337,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
         left.delete(spec.name.toLowerCase());
         if (cls.name !== spec.name) renamed++;
         if ((cls.dataset ?? '').toLowerCase() !== ds.name.toLowerCase()) moved++;
-        droppedFields += extraFieldCount(cls, new Set(spec.fields.map((f) => f.name.toLowerCase())));
+        droppedFields += extraFieldCount(cls, new Set(spec.fields.flatMap((f) => [f.name, f.formerly ?? f.name]).map((n) => n.toLowerCase())));
         const fixed = src.topology?.get(cls.name.toLowerCase());
         if (!cls.rowCount || fixed === '') continue;
         push({

@@ -109,7 +109,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
     const { default: initGdalJs } = await import('gdal3.js/node.js');
     const errs: string[] = [];
     const Gdal = await initGdalJs({ path: 'node_modules/gdal3.js/dist/package', dest: `${WORK}/out`, logHandler: () => {}, errorHandler: (m: string) => errs.push(m) });
-    const s1 = planStage1(built.classes, tt16Wkt(lon0, 3), { planUnit: planUnitFromTitle(projectTitle) });
+    const s1 = planStage1(built.classes, tt16Wkt(lon0, 3), { planUnit: planUnitFromTitle(projectTitle), provinceCode });
     for (const i of s1.inputs) writeFileSync(`${WORK}/in/${i.fileName}`, i.json);
     const o1 = await Gdal.open(s1.inputs.map((i) => `${WORK}/in/${i.fileName}`), [], []);
     const ds1 = new Map<string, unknown>(o1.datasets.map((d: { path: string }) => [d.path.replace(/^.*[\\/]/, '').replace(/\.geojson$/, ''), d]));

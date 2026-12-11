@@ -99,7 +99,7 @@ describe('checkGdb (synthetic catalog)', () => {
     const cat: GdbCatalog = {
       datasets: ['ViTriRanhGioi', 'HienTrangSuDungDat', 'hien_trang_khac'],
       classes: [
-        cls('RanhGioiQuyHoach_A', 'ViTriRanhGioi', 'esriGeometryPolygon', [row(1, 'RanhGioiQuyHoach_A')]),
+        cls('RanhGioiQuyHoach_A', 'ViTriRanhGioi', 'esriGeometryPolygon', [{ ...row(1, 'RanhGioiQuyHoach_A'), diaDiem: 'Xã A, tỉnh B' }], [...goodFields, { name: 'diaDiem', alias: '', type: 'string', length: 250, nullable: true }]),
         cls('RanhGioiHanhChinh_L', 'ViTriRanhGioi', 'esriGeometryPolygon', [row(1, 'RanhGioiHanhChinh_L')]),
         cls('ChucNangSuDungDat_A', 'ViTriRanhGioi', 'esriGeometryPolygon', [row(1, 'ChucNangSuDungDat_A')]),
         cls('PhanVungSDDkhac_A', 'HienTrangSuDungDat', 'esriGeometryPolygon', [{ OBJECTID: 1, maHoSoQH: '' }], goodFields.slice(0, 4)),

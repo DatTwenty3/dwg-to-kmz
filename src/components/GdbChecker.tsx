@@ -21,7 +21,7 @@ import {
 } from '@/lib/gdb/check';
 import { suggestProvince, type ProvinceSuggestion } from '@/lib/gdb/crs';
 import { ROOT, rowsFor, type Row, type Selection } from '@/lib/gdb/rows';
-import { describeMaThongTin, parseMaHoSo, parseMaThongTin, PROVINCE_CODES, TT16_FIELDS } from '@/lib/gdb/tt16';
+import { describeMaThongTin, parseMaHoSo, parseMaThongTin, PROVINCE_CODES } from '@/lib/gdb/tt16';
 import type { GdbWorkerRequest, GdbWorkerResponse } from '@/workers/gdb.worker';
 import {
   IconAlert,
@@ -218,7 +218,6 @@ function DatasetNode({
 
 function AttributeTable({ c, focusField }: { c: ClassReport; focusField: string | null }) {
   const s = c.sample;
-  const required = new Map(TT16_FIELDS.map((f) => [f.name.toLowerCase(), f]));
   const fieldReport = new Map(c.fields.map((f) => [f.name.toLowerCase(), f]));
   const extra = new Set(c.extraFields.map((f) => f.toLowerCase()));
   const columns = s?.columns ?? [];
@@ -232,7 +231,7 @@ function AttributeTable({ c, focusField }: { c: ClassReport; focusField: string 
     if (extra.has(k)) return { text: 'Thừa Field', tone: 'text-amber-600' };
     const fr = fieldReport.get(k);
     if (!fr) return null;
-    const len = `Độ dài ${fr.actual?.length}/${required.get(k)?.length}`;
+    const len = `Độ dài ${fr.actual?.length}/${fr.length}`;
     if (fr.issues.some((i) => /Kiểu dữ liệu/.test(i.text))) return { text: 'Sai kiểu', tone: 'text-red-600' };
     if (fr.issues.some((i) => /Độ dài/.test(i.text) && i.level === 'error')) return { text: len, tone: 'text-red-600' };
     if (fr.issues.some((i) => /Độ dài/.test(i.text))) return { text: len, tone: 'text-amber-600' };
@@ -282,7 +281,7 @@ function AttributeTable({ c, focusField }: { c: ClassReport; focusField: string 
                     }`}
                   >
                     <div className="font-semibold text-zinc-900">{f.name}</div>
-                    <div className="text-zinc-500">String ({required.get(f.name.toLowerCase())?.length})</div>
+                    <div className="text-zinc-500">String ({f.length})</div>
                     <div className="text-[11px] text-red-600">Thiếu Field</div>
                   </th>
                 ))}

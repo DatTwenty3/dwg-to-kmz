@@ -47,6 +47,17 @@ export function usePlanningCodes(own: { maHoSoQH: string; maThongTinQH: string }
   return { maHoSo, maTT, useSample, setMaHoSo, setMaTT, chooseSample, valid: !!parseMaHoSo(maHoSo) && !!parseMaThongTin(maTT), sampleProvince };
 }
 
+/** "Địa điểm quy hoạch": diaDiem of the planning boundary, a required field — read from the dossier, the user can correct it. */
+export function PlaceField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled: boolean }) {
+  return (
+    <label className="block">
+      <span className="ui-label">Địa điểm quy hoạch (diaDiem)</span>
+      <input className="ui-input mt-1 w-full" value={value} onChange={(e) => onChange(e.target.value)} placeholder="vd. Xã Ngũ Lạc, tỉnh Vĩnh Long" disabled={disabled} maxLength={250} />
+      {!value.trim() && <span className="mt-1 block text-[12px] text-amber-700">Trường bắt buộc của ranh quy hoạch — để trống sẽ bị báo lỗi.</span>}
+    </label>
+  );
+}
+
 export default function PlanningCodeFields({ codes, provinceCode, disabled }: { codes: PlanningCodes; provinceCode: string | null; disabled: boolean }) {
   const { maHoSo, maTT, useSample, setMaHoSo, setMaTT, chooseSample, sampleProvince } = codes;
   const pHoSo = parseMaHoSo(maHoSo);

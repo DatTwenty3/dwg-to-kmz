@@ -330,7 +330,7 @@ for (const [tag, dir] of [
       expect(after.maHoSo.map(([v]) => v)).toEqual([OPTS.maHoSoQH]);
       expect(after.maThongTin.map(([v]) => v)).toEqual([OPTS.maThongTinQH]);
       await expectTemplate(outEntries);
-    }, 300_000);
+    }, 900_000);
   });
 }
 

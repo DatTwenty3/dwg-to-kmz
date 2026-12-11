@@ -12,6 +12,7 @@ import { chainIds, layerRank, layerSurface, parseBridgeText, parseRoadText, pars
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import { entryFor, targetOption, type MappingEntry, type ReassignEntry } from './template';
 import { mergeOverlappingAreas } from './overlap';
+import { ROAD_LAND_NOTE } from './roadLand';
 import { fixTopology, topologyNotes } from './topology';
 import { appendixName, symbolsOfSection, WIDER_SYMBOL, type Tt16Symbol } from './tt16Symbols';
 import { infraNames, renameStyles } from './infraNames';
@@ -589,7 +590,14 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
   // After the renaming: doubled lines are found among lines of the same phanLoai, and two lines drawn over each other on two
   // layers (HTKT_GT_Duongtinh + HTKT_GT_Timduong) only get the same label ("Đường tỉnh") there — before it they were kept
   // both, and the check after writing found them (Ngũ Lạc: 347 doubled roads).
-  if (o.topology !== false) notes.push(...topologyNotes(fixTopology(all, o.boundary)));
+  if (o.topology !== false) {
+    notes.push(...topologyNotes(fixTopology(all, o.boundary)));
+    // Road land the fix added gets a category of its own in the QGIS project.
+    for (const c of all) {
+      const added = c.features.filter((f) => f.ghiChu === ROAD_LAND_NOTE);
+      if (added.length && !c.styles.some((s) => s.phanLoai === added[0].phanLoai)) c.styles.push({ phanLoai: added[0].phanLoai, color: '#c8c8c8', hatch: null, count: added.length });
+    }
+  }
   const classes = all.filter((c) => c.features.length);
   return { classes, notes };
 }

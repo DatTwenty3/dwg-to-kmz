@@ -16,6 +16,7 @@ import polygonClipping from 'polygon-clipping';
 import type { Vec2 } from '@/lib/cad/types';
 import type { GisFeature } from './features';
 import { multiArea } from './overlap';
+import { isRoadLand, missingRoadLand, ROAD_LAND, ROAD_LAND_NOTE } from './roadLand';
 import { TT16_XY } from '@/lib/gdb/tt16Schema';
 
 type Pt = number[];
@@ -52,6 +53,8 @@ const MAX_UNION = 40_000;
 const MAX_LINES = 80_000;
 
 export interface TopologyClass {
+  /** Geodatabase, when the list mixes several (the export): parcels only meet the roads of their own. */
+  db?: string;
   cls: string;
   geom: 'A' | 'L' | 'P';
   features: GisFeature[];
@@ -66,8 +69,8 @@ function ringArea(r: Ring): number {
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] - r[0][0]) * (r[i][1] - r[0][1]) - (r[i][0] - r[0][0]) * (r[j][1] - r[0][1]);
   return Math.abs(s) / 2;
 }
-const polyArea = (p: Poly) => p.reduce((t, r, k) => t + (k === 0 ? ringArea(r) : -ringArea(r)), 0);
-const ringLength = (r: Ring) => r.reduce((t, p, i) => (i ? t + dist(r[i - 1], p) : 0), 0);
+export const polyArea = (p: Poly) => p.reduce((t, r, k) => t + (k === 0 ? ringArea(r) : -ringArea(r)), 0);
+export const ringLength = (r: Ring) => r.reduce((t, p, i) => (i ? t + dist(r[i - 1], p) : 0), 0);
 const lineLength = (l: Line) => ringLength(l);
 
 type Box = [number, number, number, number];
@@ -90,7 +93,7 @@ const linesBox = (ls: Line[]) => boxOf(ls.flat());
 const boxesMeet = (a: Box, b: Box, pad = 0) => a[0] <= b[2] + pad && a[2] >= b[0] - pad && a[1] <= b[3] + pad && a[3] >= b[1] - pad;
 
 /** Point to segment: distance and the parameter of the nearest point. */
-function toSegment(p: Pt, a: Pt, b: Pt): { d: number; t: number; at: Pt } {
+export function toSegment(p: Pt, a: Pt, b: Pt): { d: number; t: number; at: Pt } {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const l2 = dx * dx + dy * dy;
@@ -310,7 +313,7 @@ interface Seg {
   k: number;
 }
 
-class SegIndex {
+export class SegIndex {
   private cells = new Map<string, Seg[]>();
   /** Segments over too many cells (a stray far-away vertex): looked at by every query. */
   private wide: Seg[] = [];
@@ -446,7 +449,7 @@ type Op = 'union' | 'difference' | 'intersection';
 const run = (op: Op, a: Multi, rest: Multi[]): Multi => (polygonClipping[op] as (...g: never[]) => Multi)(a as never, ...(rest as never[]));
 
 /** One polygon-clipping call, and once more on the storage grid when it fails (it gives up on nearly coincident edges). */
-function attempt(op: Op, a: Multi, rest: Multi[]): Multi | null {
+export function attempt(op: Op, a: Multi, rest: Multi[]): Multi | null {
   try {
     return run(op, a, rest);
   } catch {
@@ -459,7 +462,7 @@ function attempt(op: Op, a: Multi, rest: Multi[]): Multi | null {
 }
 
 /** a minus all of `rest`; when that fails, a few at a time and then one by one, skipping only what cannot be done. */
-function difference(a: Multi, rest: Multi[]): { m: Multi; failed: number } {
+export function difference(a: Multi, rest: Multi[]): { m: Multi; failed: number } {
   const all = attempt('difference', a, rest);
   if (all) return { m: all, failed: 0 };
   let cur = a;
@@ -481,7 +484,7 @@ function difference(a: Multi, rest: Multi[]): { m: Multi; failed: number } {
 }
 
 /** Union of many; when the one sweep fails, by halves. null when even that fails. */
-function union(list: Multi[]): Multi | null {
+export function union(list: Multi[]): Multi | null {
   if (!list.length) return [];
   if (list.length === 1) return attempt('union', list[0], []);
   const all = attempt('union', list[0], list.slice(1));
@@ -566,7 +569,7 @@ function underRoad(hole: Ring, roads: Multi[]): boolean {
  *  layer "DUONG NHUA"). The colour is right, so the parcel stays and the road surface goes. */
 function roadCopies(roads: GisFeature[], land: GisFeature[]): Set<GisFeature> {
   const out = new Set<GisFeature>();
-  const parcels = land.filter((f) => f.geometry.type === 'MultiPolygon' && f.phanLoai && !/giao thông|lòng đường/i.test(f.phanLoai)).map((f) => ({ m: geomOf(f), a: multiArea(geomOf(f)), b: multiBox(geomOf(f)) }));
+  const parcels = land.filter((f) => f.geometry.type === 'MultiPolygon' && f.phanLoai && !isRoadLand(f.phanLoai)).map((f) => ({ m: geomOf(f), a: multiArea(geomOf(f)), b: multiBox(geomOf(f)) }));
   for (const f of roads) {
     if (f.geometry.type !== 'MultiPolygon') continue;
     const m = geomOf(f);
@@ -585,7 +588,7 @@ function roadCopies(roads: GisFeature[], land: GisFeature[]): Set<GisFeature> {
 }
 
 /** Land use cut where it lies on the road surfaces (hosoquyhoach.gis.vn "Lô đất đè giao thông": a parcel is cut along the
- *  red line, the road is no parcel's). Returns the parcels and how many were cut. */
+ *  red line). Road land stays: it is the road ("Thiếu vùng giao thông" when it is missing). Returns the parcels and how many were cut. */
 function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
   if (!roads.length) return { features, cut: 0, dropped: 0, failed: 0 };
   const rb = roads.map(multiBox);
@@ -594,6 +597,10 @@ function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeat
   let failed = 0;
   const out: GisFeature[] = [];
   for (const f of features) {
+    if (isRoadLand(f.phanLoai)) {
+      out.push(f);
+      continue;
+    }
     const m = geomOf(f);
     const b = multiBox(m);
     const near = roads.filter((_, k) => boxesMeet(rb[k], b));
@@ -672,7 +679,7 @@ function fillGaps(features: GisFeature[], keepOut: Multi[] = []): { features: Gi
 const TINY_M2 = 0.5;
 const SLIVER_WIDTH_M = 1;
 const SLIVER_COMPACTNESS = 0.05;
-function isSliver(p: Poly): boolean {
+export function isSliver(p: Poly): boolean {
   const a = polyArea(p);
   if (a < TINY_M2) return true;
   const per = p.reduce((t, r) => t + ringLength(r), 0);
@@ -1585,6 +1592,10 @@ export interface TopologyStats {
   landRoadDropped: number;
   /** Road surfaces removed: the same polygon as a parcel that is no road land (roadCopies). */
   roadCopies: number;
+  /** Road land the drawing leaves unhatched, added to the land use: polygons, m², geodatabases it could not be computed for. */
+  roadLand: number;
+  roadLandM2: number;
+  roadLandFailed: number;
 }
 
 const BOUNDARY_CLASSES = /^RanhGioiQuyHoach_/;
@@ -1617,15 +1628,14 @@ export function planningArea(classes: readonly TopologyClass[], boundary: Vec2[]
 
 /** Makes the classes right as written above (in place); returns what was done. `area0` (if given) is the planning area. */
 export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, area0?: Multi | null): TopologyStats {
-  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0 };
+  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0, roadLand: 0, roadLandM2: 0, roadLandFailed: 0 };
   // `area0`: the planning area as a whole (parts, holes) — the one the check after writing measures with.
   const ranh = area0 !== undefined ? area0 : planningArea(classes, boundary);
   const area = ranh ? new Area(ranh) : null;
   // The road surfaces first: the land use is cut by them as they are written.
-  const land = classes.filter((c) => LAND_USE_CLASS.test(c.cls)).flatMap((c) => c.features);
-  if (land.length)
-    for (const c of classes) {
+  for (const c of classes) {
       if (!ROAD_AREA_CLASS.test(c.cls)) continue;
+      const land = classes.filter((x) => x.db === c.db && LAND_USE_CLASS.test(x.cls)).flatMap((x) => x.features);
       const copies = roadCopies(c.features, land);
       st.roadCopies += copies.size;
       if (copies.size) c.features = c.features.filter((f) => !copies.has(f));
@@ -1664,13 +1674,25 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         if (m.length) fs.push(m === geomOf(f) ? f : { ...f, geometry: { type: 'MultiPolygon', coordinates: m } });
       }
       // Land use off the road surfaces; the holes left there are no gaps to fill.
-      const roads = LAND_USE_CLASS.test(c.cls) ? classes.filter((x) => ROAD_AREA_CLASS.test(x.cls)).flatMap((x) => x.features.filter((f) => f.geometry.type === 'MultiPolygon').map(geomOf)) : [];
+      const roads = LAND_USE_CLASS.test(c.cls) ? classes.filter((x) => x.db === c.db && ROAD_AREA_CLASS.test(x.cls)).flatMap((x) => x.features.filter((f) => f.geometry.type === 'MultiPolygon').map(geomOf)) : [];
       if (roads.length) {
         const r = cutByRoads(fs, roads);
         fs = r.features;
         st.landRoadCut += r.cut;
         st.landRoadDropped += r.dropped;
         st.failed += r.failed;
+      }
+      // The roads the drawing leaves unhatched are land too (roadLand.ts).
+      if (area && fs.length && fs.length <= MAX_UNION && LAND_USE_CLASS.test(c.cls)) {
+        const lines = (cls: RegExp) => classes.filter((x) => x.db === c.db && cls.test(x.cls)).flatMap((x) => x.features.filter((f) => f.geometry.type === 'MultiLineString').flatMap(linesOf));
+        const m = missingRoadLand(fs.map(geomOf), area.multi, roads, lines(/^MangLuoiGiaoThongDuongBo_L$/i), lines(/^ChiGioiDuongDo_L$/i));
+        if (!m) st.roadLandFailed++;
+        else if (m.length) {
+          const name = fs.find((f) => isRoadLand(f.phanLoai))?.phanLoai ?? ROAD_LAND;
+          for (const p of m) fs.push({ geometry: { type: 'MultiPolygon', coordinates: [p] }, tenDoiTuong: null, phanLoai: name, landUse: ROAD_LAND, ghiChu: ROAD_LAND_NOTE });
+          st.roadLand += m.length;
+          st.roadLandM2 += multiArea(m);
+        }
       }
       // Until nothing changes (a filled gap can overlap a neighbour a little): the check after writing measures with the
       // same rules and must find nothing left.
@@ -1859,6 +1881,8 @@ export function topologyNotes(s: TopologyStats): string[] {
   if (s.partsSplit) n.push(`Tách đa giác nhiều mảnh: +${s.partsSplit} đối tượng (mỗi mảnh rời một đối tượng)`);
   if (s.jags) n.push(`Gộp / bỏ ${s.jags} đỉnh trùng (< 1 cm) / cạnh ngắn (1–5 cm), chèn đỉnh chung vào biên lô liền kề`);
   if (s.roadCopies) n.push(`Bỏ ${s.roadCopies} vùng mặt đường trùng khít lô đất không phải đất giao thông (layer đặt nhầm tên) — giữ lô đất`);
+  if (s.roadLand) n.push(`Thêm ${(s.roadLandM2 / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ha "${ROAD_LAND}" vào ChucNangSuDungDat_A cho phần lòng đường bản vẽ không tô (theo mặt đường, tim đường và chỉ giới đường đỏ) — nên xem lại trên bản đồ`);
+  if (s.roadLandFailed) n.push('Không tính được phần đất giao thông chưa tô (hình học quá phức tạp) — bổ sung bằng tay');
   if (s.landRoadCut || s.landRoadDropped)
     n.push(`Khoét ${s.landRoadCut} lô đất đè lên vùng mặt đường (MangLuoiGiaoThongDuongBo_A)${s.landRoadDropped ? `, bỏ ${s.landRoadDropped} lô nằm trọn dưới mặt đường` : ''}`);
   return n;
@@ -1896,6 +1920,8 @@ export interface TopologyAudit {
   uncoveredM2?: number;
   /** Features whose dienTich differs from their geometry's area (set by the reader of the geodatabase). */
   areaMismatch?: number;
+  /** RanhGioiQuyHoach_A only: m² by which it differs from the boundary of QuyHoach.gdb (set by auditGdbs). */
+  boundaryDiffM2?: number;
   /** The union of the class could not be computed: overlaps and gaps not checked. */
   failed: boolean;
 }

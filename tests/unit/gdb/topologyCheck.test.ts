@@ -90,7 +90,7 @@ describe.skipIf(!existsSync(FIXTURE_HOSOGIS))('the check of an uploaded HoSoGIS 
     let added = 0;
     report.gdbs.forEach((g, i) => {
       const classes = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses];
-      const topo = classes.flatMap((c) => c.issues.filter((x) => x.text.startsWith('Topology:') && x.level === 'warn').map(() => c));
+      const topo = classes.flatMap((c) => c.issues.filter((x) => /^(Topology:|Đất chưa phủ kín)/.test(x.text) && x.level === 'warn').map(() => c));
       expect(g.counts.warnings - before[i]).toBe(topo.length);
       for (const c of topo) expect(['warn', 'error']).toContain(c.status);
       added += topo.length;

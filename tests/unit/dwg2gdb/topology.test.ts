@@ -389,8 +389,8 @@ describe('topology of the written features', () => {
     expect(auditTopology([road, land], R).find((x) => x.cls === land.cls)?.landOverRoad).toBe(1);
     const s = fixTopology([road, land], ranh);
     expect(s.landRoadCut).toBe(1);
-    expect(land.features).toHaveLength(2); // the two sides, one feature each
-    expect(land.features.reduce((t, f) => t + multiArea(polys(f)), 0)).toBeCloseTo(8000, 2);
+    // The two sides, one feature each, and the road itself as road land (its whole surface, 20 × 120 m).
+    expect(land.features.map((f) => [f.phanLoai, Math.round(multiArea(polys(f)))])).toEqual([['Đất ở', 4000], ['Đất ở', 4000], ['Đất giao thông', 2400]]);
     expect(auditTopology([road, land], R).filter(fixable)).toEqual([]);
   });
 
@@ -400,9 +400,26 @@ describe('topology of the written features', () => {
     const land = A([area('Đất xây dựng các chức năng khác', box(0, 0, 100, 101)), area('Đất giao thông', box(120, 0, 140, 100))]);
     const s = fixTopology([road, land], ranh);
     expect(s.roadCopies).toBe(1);
-    // The parcel is whole; road land under the road surface is still the road's.
-    expect(land.features.map((f) => [f.phanLoai, Math.round(multiArea(polys(f)))])).toEqual([['Đất xây dựng các chức năng khác', 10100]]);
+    // The parcel is whole; road land stays under the road surface.
+    expect(land.features.map((f) => [f.phanLoai, Math.round(multiArea(polys(f)))])).toEqual([['Đất xây dựng các chức năng khác', 10100], ['Đất giao thông', 2000]]);
     expect(road.features.map((f) => Math.round(multiArea(polys(f))))).toEqual([2000]);
+  });
+
+  it('the road between two red lines the drawing leaves unhatched becomes road land; a canal beside it does not (Đôn Châu)', () => {
+    const ranh: Vec2[] = [[0, 0], [400, 0], [400, 200], [0, 200]];
+    // Parcels to y = 80 and from y = 160: the road is y 80…100 (red lines), the canal y 100…160.
+    const land = A([area('Đất ở', box(0, 0, 400, 80)), area('Đất trồng lúa', box(0, 160, 400, 200))]);
+    const L = (cls: string, features: GisFeature[]): TopologyClass => ({ cls, geom: 'L', features });
+    const centre = L('MangLuoiGiaoThongDuongBo_L', [line('Tim đường', [0, 90], [400, 90])]);
+    const red = L('ChiGioiDuongDo_L', [line('Chỉ giới', [0, 80], [400, 80]), line('Chỉ giới', [0, 100], [400, 100])]);
+    const s = fixTopology([land, centre, red], ranh);
+    expect(s.roadLandM2).toBeCloseTo(8000, 0);
+    const added = land.features.filter((f) => f.phanLoai === 'Đất giao thông');
+    expect(added.map((f) => Math.round(multiArea(polys(f))))).toEqual([8000]);
+    // Once: nothing is added the second time. Without red lines nothing is.
+    expect(fixTopology([land, centre, red], ranh).roadLand).toBe(0);
+    const bare = A([area('Đất ở', box(0, 0, 400, 80))]);
+    expect(fixTopology([bare, centre], ranh).roadLand).toBe(0);
   });
 
   it('a pipe ending 0,49 m beside another it runs along is joined to it by a stub (Bình Phú QuyHoach cấp nước 27/9)', () => {

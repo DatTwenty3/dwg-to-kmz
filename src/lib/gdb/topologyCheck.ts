@@ -7,9 +7,10 @@
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
 import { catalogCheck, landSectionOf, OWN_LABELS, setValue } from '@/lib/dwg2gdb/infraNames';
-import { defaultTenDoiTuong } from '@/lib/dwg2gdb/plan';
+import { defaultTenDoiTuong, templateAttributes } from '@/lib/dwg2gdb/plan';
+import { ROAD_LAND_NOTE } from '@/lib/dwg2gdb/roadLand';
 import { repairVietnamese } from '@/lib/text/repair';
-import { auditNote, auditTopology, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
+import { auditNote, auditTopology, difference, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './catalog';
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
 import type { GdbValue } from './filegdb';
@@ -139,6 +140,19 @@ function boundaryOf(read: { db: string; classes: TopologyClass[] }[]) {
   return holder ? planningArea(holder.classes, null) : null;
 }
 
+const noFindings = (cls: string): TopologyAudit => ({ cls, overlaps: 0, overlapM2: 0, gaps: 0, outside: 0, duplicateLines: 0, shortEnds: 0, crossings: 0, slivers: 0, multipart: 0, jags: 0, failed: false });
+
+type Multi = number[][][][];
+/** m² that belong to only one of two boundaries; null when it cannot be computed. */
+function boundaryDiff(a: Multi, b: Multi): number | null {
+  const x = difference(a, [b]);
+  const y = difference(b, [a]);
+  return x.failed || y.failed ? null : multiArea(x.m) + multiArea(y.m);
+}
+/** Differing by more than this (m², and share of the area) the two boundaries are not the same. */
+const BOUNDARY_M2 = 100;
+const otherPlan = (diff: number, area: number) => diff > 0.5 * area;
+
 /**
  * The geodatabases of a HoSoGIS measured one by one; the planning boundary (RanhGioiQuyHoach_A, QuyHoach first) also
  * bounds the geodatabases that do not hold it. One note per geodatabase.
@@ -147,11 +161,22 @@ export async function auditGdbs(gdbs: GdbSource[]): Promise<{ db: string; found:
   const read = [];
   for (const g of gdbs) read.push({ db: g.name.replace(/\.gdb$/i, ''), classes: await readTopologyClasses(g) });
   const ranh = boundaryOf(read);
+  const qh = read.find((r) => r.db.toLowerCase() === 'quyhoach');
+  const qhRanh = qh ? planningArea(qh.classes, null) : null;
   return read
     .filter((r) => r.classes.some((c) => c.features.length))
     .map((r) => {
       const t0 = Date.now();
-      const found = auditTopology(r.classes, ranh);
+      // hosoquyhoach.gis.vn "Lệch ranh QH - HT": both geodatabases bound the same plan. Measured with its own boundary
+      // when that is another plan's altogether (the wrong commune's geodatabase uploaded).
+      const own = r !== qh ? planningArea(r.classes, null) : null;
+      const diff = own && qhRanh ? boundaryDiff(own, qhRanh) : null;
+      const found = auditTopology(r.classes, own && diff !== null && otherPlan(diff, multiArea(own)) ? own : ranh);
+      if (diff !== null && diff > BOUNDARY_M2) {
+        let a = found.find((x) => x.cls === 'RanhGioiQuyHoach_A');
+        if (!a) found.push((a = noFindings('RanhGioiQuyHoach_A')));
+        a.boundaryDiffM2 = diff;
+      }
       for (const c of r.classes) {
         if (c.geom !== 'A') continue;
         const n = (c.features as RowFeature[]).filter(
@@ -159,7 +184,7 @@ export async function auditGdbs(gdbs: GdbSource[]): Promise<{ db: string; found:
         ).length;
         if (!n) continue;
         let a = found.find((x) => x.cls === c.cls);
-        if (!a) found.push((a = { cls: c.cls, overlaps: 0, overlapM2: 0, gaps: 0, outside: 0, duplicateLines: 0, shortEnds: 0, crossings: 0, slivers: 0, multipart: 0, jags: 0, failed: false }));
+        if (!a) found.push((a = noFindings(c.cls)));
         a.areaMismatch = n;
       }
       return { db: r.db, found, note: auditNote(r.db, found), ms: Date.now() - t0 };
@@ -176,6 +201,13 @@ export function topologyIssues(a: TopologyAudit): Issue[] {
     'Topology như ArcGIS/QGIS và hosoquyhoach.gis.vn kiểm tra: vùng cùng lớp không chồng nhau (từ 0,05 m²), lô đất không đè lên vùng mặt đường, không khe hở nhỏ (< 50 m² hoặc hẹp < 2 m), không vùng mảnh (rộng < 1 m) / mảnh vụn < 0,5 m², mỗi đối tượng một đa giác, đối tượng nằm trong ranh quy hoạch, đường cùng loại không trùng, đầu đường không hụt/thừa ≤ 1 m (lưới hạ tầng ≤ 2 m), tim đường cắt nhau phải tách nút, không đỉnh trùng < 1 cm / răng cưa 1–5 cm, dienTich khớp diện tích hình học. Nút "Chuẩn hóa TT16" tự sửa.';
   const w = (t: string): Issue => ({ level: 'warn', text: t, hint });
   return [
+    a.boundaryDiffM2
+      ? {
+          level: 'error' as const,
+          text: `Ranh không trùng ranh của QuyHoach.gdb — lệch ${nf(Math.round(a.boundaryDiffM2 / 100) / 100)} ha`,
+          hint: 'RanhGioiQuyHoach_A của HienTrang và QuyHoach phải là cùng một ranh. Lệch gần hết diện tích thường là nạp nhầm geodatabase của xã khác.',
+        }
+      : null,
     a.areaMismatch ? { level: 'error' as const, text: `Topology: ${nf(a.areaMismatch)} vùng có dienTich khác diện tích hình học`, hint } : null,
     a.landOverRoad ? { level: 'error' as const, text: `Topology: ${nf(a.landOverRoad)} lô đất đè lên mặt đường (MangLuoiGiaoThong…_A)`, hint } : null,
     a.overlaps ? w(`Topology: ${nf(a.overlaps)} cặp vùng chồng nhau (${nf(Math.round(a.overlapM2 * 100) / 100)} m²)`) : null,
@@ -189,9 +221,9 @@ export function topologyIssues(a: TopologyAudit): Issue[] {
     a.jags ? w(`Topology: ${nf(a.jags)} đỉnh trùng / răng cưa`) : null,
     a.uncoveredM2
       ? {
-          level: 'info' as const,
+          level: 'warn' as const,
           text: `Đất chưa phủ kín ranh quy hoạch: ${nf(Math.round(a.uncoveredM2 / 100) / 100)} ha chưa có vùng sử dụng đất`,
-          hint: 'Phần trong ranh không có vùng ChucNangSuDungDat_A nào (thường là đất giao thông, mặt nước chưa tô trên bản vẽ). Không tự sửa được — bổ sung vùng đất cho phần còn thiếu để cân bằng đất khớp diện tích ranh.',
+          hint: 'Phần trong ranh không có vùng ChucNangSuDungDat_A nào (thường là đất giao thông, mặt nước chưa tô trên bản vẽ). "Chuẩn hóa TT16" tự thêm đất giao thông khi có tim đường và chỉ giới đường đỏ; phần còn lại (kênh rạch, đất chưa rõ loại) cần bổ sung vùng đất bằng tay.',
         }
       : null,
     a.failed ? { level: 'info' as const, text: 'Topology: không tính được phép hợp vùng của lớp (chưa kiểm khe hở)', hint } : null,
@@ -315,17 +347,33 @@ export function fixSourceTopology(
         if (fix.renamed) renamed++;
       }
     }
+    // Another plan's boundary altogether (the wrong commune's geodatabase): clipping to QuyHoach's would empty it.
+    const own = planningArea(
+      usable.map((c) => c.tc),
+      null,
+    );
+    const diff = own && ranh && own !== ranh ? boundaryDiff(own, ranh) : null;
+    const foreign = !!own && diff !== null && otherPlan(diff, multiArea(own));
+    if (foreign) notes.push(`${r.db}: ranh quy hoạch không trùng QuyHoach.gdb (có thể là geodatabase của xã khác) — giữ theo ranh riêng, hãy kiểm tra lại file`);
     const before = new Map(usable.map((c) => [c.tc, c.tc.features.slice() as RowFeature[]]));
     // The planning area of QuyHoach for every geodatabase, as the check after writing measures them.
     const stats = fixTopology(
       usable.map((c) => c.tc),
       null,
-      ranh,
+      foreign ? own : ranh,
     );
     for (const c of usable) {
       const was = before.get(c.tc)!;
       const now = c.tc.features as RowFeature[];
       const oid = c.meta.fields.find((f) => f.type === 'objectid')?.name;
+      // Road land added by the fix: a row of its own, the codes of the template filled as the export does.
+      for (const f of now) {
+        if (f.row || f.ghiChu !== ROAD_LAND_NOTE) continue;
+        const attrs: Record<string, GdbValue> = { ...templateAttributes({ db: r.db, cls: c.meta.name, geom: 'A' }, f), phanLoai: f.phanLoai, ghiChu: f.ghiChu };
+        const row: Record<string, GdbValue> = {};
+        for (const fd of c.meta.fields) row[fd.name] = attrs[Object.keys(attrs).find((k) => k.toLowerCase() === fd.name.toLowerCase()) ?? ''] ?? null;
+        f.row = row;
+      }
       // tenDoiTuong is required (hosoquyhoach.gis.vn): an empty one gets the name of what the feature is.
       const nameField = c.meta.fields.find((f) => f.name.toLowerCase() === 'tendoituong' && f.type === 'string')?.name;
       const kindField = c.meta.fields.find((f) => f.name.toLowerCase() === 'phanloai' && f.type === 'string')?.name;
@@ -356,8 +404,8 @@ export function fixSourceTopology(
           }
           let id = oid ? f.row![oid] : undefined;
           if (oid) {
-            if (used.has(id ?? null)) id = ++next;
-            used.add(id ?? null);
+            if (id == null || used.has(id)) id = ++next;
+            used.add(id);
           }
           return { type: 'Feature', id, properties: props, geometry: f.geometry };
         });

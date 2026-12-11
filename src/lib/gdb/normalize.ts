@@ -64,6 +64,8 @@ export interface NormalizePlan {
   notes: string[];
   /** Template geodatabases whose schema GeoPackage (buildSchemaGpkg) the runner opens as `schemaKey(db)`. */
   schemas: string[];
+  /** NormalizeSource.key → its output geodatabase. */
+  outputOf?: Record<string, string>;
 }
 
 const GEOM_NLT: Record<GeomCode, string> = { A: 'MULTIPOLYGON', L: 'MULTILINESTRING', P: 'POINT' };
@@ -263,6 +265,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   const steps: NormalizeStep[] = [];
   const notes: string[] = [];
   const outputs: string[] = [];
+  const outputOf: Record<string, string> = {};
   const schemas = new Set<string>();
   const started = new Set<string>();
   const push = (s: NormalizeStep) => {
@@ -314,6 +317,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   /** One output geodatabase on the template frame: every template class, uploaded data appended, extras kept. */
   const normalizeOne = (db: Tt16Database, src: NormalizeSource | null) => {
     const out = outName(db.name);
+    if (src) outputOf[src.key] = out;
     const frame = TT16_SCHEMA.databases[db.name] ?? [];
     const wkt = (src && outputWkt(src.catalog.classes)) ?? allWkt;
     const left = new Map((src?.catalog.classes ?? []).filter((c) => !c.error).map((c) => [c.name.toLowerCase(), c]));
@@ -367,6 +371,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   // A geodatabase of unknown kind: its structure is kept, names and fields normalised.
   const normalizeFree = (src: NormalizeSource, dbName: string) => {
     const out = outName(dbName);
+    outputOf[src.key] = out;
     const wkt = outputWkt(src.catalog.classes) ?? allWkt;
     for (const cls of src.catalog.classes) {
       if (cls.error) continue;
@@ -413,5 +418,5 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
       moved ? `Chuyển ${moved} lớp về đúng nhóm dữ liệu` : '',
     ].filter(Boolean),
   );
-  return { steps, outputs, notes, schemas: [...schemas] };
+  return { steps, outputs, notes, schemas: [...schemas], outputOf };
 }

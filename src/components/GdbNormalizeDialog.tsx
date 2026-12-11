@@ -126,6 +126,7 @@ export default function GdbNormalizeDialog({
                 <li>• Dựng theo mẫu cấu trúc dữ liệu của Bộ Xây dựng: đủ nhóm, lớp (lớp chưa có dữ liệu để rỗng), tên hiển thị và danh mục giá trị.</li>
                 <li>• Mỗi lớp đúng các trường của mẫu (6 trường quy định + trường riêng của lớp), giữ giá trị trùng tên; xóa các trường dư.</li>
                 <li>• Gán hai mã trên cho mọi đối tượng, tính lại maDoiTuong = mã hồ sơ-tên lớp-OBJECTID; điền trạng thái, loại / cấp độ quy hoạch, loại điều chỉnh theo mã thông tin.</li>
+                <li>• Giữ lại .qgz, .gpkg và các tệp khác trong thư mục HoSoGIS.</li>
                 <li>• Sửa tên lớp sai chữ hoa, chuyển lớp về đúng nhóm, đặt tên file chuẩn trong thư mục HoSoGIS.</li>
               </ul>
               {error && (
@@ -172,9 +173,11 @@ export default function GdbNormalizeDialog({
                   </li>
                 ))}
               </ul>
-              <p className="text-[12px] text-zinc-400">
-                File .aprx / .ppkx không đi kèm: hãy mở lại trong ArcGIS Pro và trỏ nguồn dữ liệu tới các .gdb mới trong thư mục HoSoGIS.
-              </p>
+              {files.some((f) => /\.(aprx|ppkx|mxd|mpk)$/i.test(f.path)) && (
+                <p className="text-[12px] text-zinc-400">
+                  File .aprx / .ppkx / .mxd / .mpk được giữ nguyên bản gốc: mở lại trong ArcGIS và kiểm tra nguồn dữ liệu, ký hiệu theo các .gdb mới.
+                </p>
+              )}
             </div>
           )}
 

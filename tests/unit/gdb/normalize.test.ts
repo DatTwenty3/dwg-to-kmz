@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { collectGdbs, readCatalog, runCheck, type GdbEntry } from '@/lib/gdb';
+import { carriedEntries, carryFiles } from '@/lib/gdb/carry';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
 import { areaLayers, executePlan, fixClassName, invalidAreas, invalidAreasNote, pascalName, planNormalization, schemaKey, type NormalizeSource } from '@/lib/gdb/normalize';
 import { tt16Wkt } from '@/lib/gdb/tt16Schema';
@@ -123,9 +124,20 @@ async function normalizeFixture(dir: string, tag: string, place?: string) {
   const ms = Date.now() - t0;
   const raw = walk(`${WORK}/out`, `${WORK}/out`).filter((e) => e.path.startsWith(`${tag}_`));
   const outEntries = fixGdalOutput(await Promise.all(raw.map(async (e) => ({ path: e.path.replace(`${tag}_`, 'HoSoGIS/'), bytes: new Uint8Array(await e.read()) }))));
-  const after = await runCheck(outEntries, undefined, { provinceCode: '86' });
+  // The folder's other files (.qgz, .gpkg…), as the worker does.
+  const written = new Map(await Promise.all(collectGdbs(outEntries).gdbs.map(async (g) => [g.name, await readCatalog(g)] as const)));
+  const carried = await carryFiles(
+    carriedEntries(entries, gdbs),
+    sources.flatMap((s) => {
+      const to = plan.outputOf?.[s.key];
+      const cat = written.get(`${to}.gdb`);
+      return to && cat ? [{ from: s.name, to, before: s.catalog, after: cat }] : [];
+    }),
+  );
+  const all = [...outEntries, ...carried.files.map((f) => ({ ...f, read: async () => f.bytes }))];
+  const after = await runCheck(all, undefined, { provinceCode: '86' });
   const audit = await auditGdbs(collectGdbs(outEntries).gdbs);
-  return { before, after, plan, ms, errs, outEntries, topo, topoMs, audit, sources };
+  return { before, after, plan, ms, errs, outEntries, all, carried, topo, topoMs, audit, sources };
 }
 
 describe('geometry after writing', () => {
@@ -339,10 +351,10 @@ for (const [tag, dir] of [
 const NORM_DIR = process.env.NORM_DIR;
 describe.skipIf(!NORM_DIR || !existsSync(NORM_DIR))('Chuẩn hóa TT16 — NORM_DIR', () => {
   it('normalises the folder and audits what was written', async () => {
-    const { after, audit, topo, topoMs, ms, outEntries } = await normalizeFixture(NORM_DIR!, 'normdir', process.env.NORM_PLACE);
+    const { after, audit, topo, topoMs, ms, all, carried } = await normalizeFixture(NORM_DIR!, 'normdir', process.env.NORM_PLACE);
     const out = process.env.NORM_OUT;
     if (out) {
-      for (const e of outEntries) {
+      for (const e of all) {
         const p = join(out, e.path);
         mkdirSync(join(p, '..'), { recursive: true });
         writeFileSync(p, e.bytes);
@@ -351,6 +363,8 @@ describe.skipIf(!NORM_DIR || !existsSync(NORM_DIR))('Chuẩn hóa TT16 — NORM_
     const report = {
       topoMs,
       ms,
+      carried: carried.notes,
+      folder: after.issues,
       topoNotes: topo.notes,
       check: after.gdbs.map((g) => ({ name: g.database, errors: g.counts.errors, warnings: g.counts.warnings,
         details: [...g.issues, ...g.datasets.flatMap((d) => [...d.issues, ...d.classes.flatMap((c) => [...c.issues, ...c.fields.flatMap((f) => f.issues)].map((x) => ({ ...x, text: `${c.name}: ${x.text}` })))]), ...g.rootClasses.flatMap((c) => [...c.issues, ...c.fields.flatMap((f) => f.issues)].map((x) => ({ ...x, text: `${c.name}: ${x.text}` })))]

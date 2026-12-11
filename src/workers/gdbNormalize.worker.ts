@@ -1,9 +1,10 @@
 /// <reference lib="webworker" />
 // "Chuẩn hóa TT16" off the main thread: GDAL (gdalRuntime.ts) rebuilds the uploaded geodatabases following the
-// plan of src/lib/gdb/normalize.ts, then the result is zipped as HoSoGIS.zip (HoSoGIS/<CSDL>.gdb/…) and checked
+// plan of src/lib/gdb/normalize.ts, then the result is zipped as HoSoGIS.zip (HoSoGIS/<CSDL>.gdb/… + the folder's other files) and checked
 // again. Nothing leaves the browser.
-import { collectGdbs, gdbEntriesFromZip, readCatalog, runCheck, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
+import { collectGdbs, gdbEntriesFromZip, readCatalog, runCheck, type GdbCatalog, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
 import { executePlan, planNormalization, type NormalizeOptions, type NormalizeSource } from '@/lib/gdb/normalize';
+import { carriedEntries, carryFiles } from '@/lib/gdb/carry';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
 import { fixSourceTopology } from '@/lib/gdb/topologyCheck';
 import { checkWrittenGeometry, datasetKey, gdal, gdalFailure, gdbZipFile, geojsonZipFile, nextPrefix, openAll, outputEntries, schemaFiles, zipEntries } from './gdalRuntime';
@@ -73,10 +74,22 @@ async function normalize(req: NormalizeRequest) {
   const outEntries = fixGdalOutput(await outputEntries(Gdal, prefix, (rel) => `HoSoGIS/${rel}`));
   post({ type: 'progress', stage: 'Kiểm lại hình học và topology sau khi ghi', done: 0, total: 1 });
   const geometryNotes = await checkWrittenGeometry(Gdal, outEntries);
-  const zip = await zipEntries(outEntries);
+  // The other files of the folder (.qgz, .gpkg, …) go along, the QGIS project following the new data.
+  const written = new Map<string, GdbCatalog>();
+  for (const g of collectGdbs(outEntries).gdbs) written.set(g.name, await readCatalog(g));
+  const carried = await carryFiles(
+    carriedEntries(entries, gdbs),
+    sources.flatMap((s) => {
+      const to = plan.outputOf?.[s.key];
+      const after = written.get(`${to}.gdb`);
+      return to && after ? [{ from: s.name, to, before: s.catalog, after }] : [];
+    }),
+  );
+  const all = [...outEntries, ...carried.files.map((f) => ({ ...f, read: async () => f.bytes }))];
+  const zip = await zipEntries(all);
   post({ type: 'progress', stage: 'Kiểm tra lại bản chuẩn hóa', done: 0, total: 1 });
-  const report = await runCheck(outEntries, undefined, { provinceCode: req.provinceCode });
-  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...plan.notes, ...topo.notes, ...geometryNotes], report, outputs: plan.outputs, ms: performance.now() - t0 });
+  const report = await runCheck(all, undefined, { provinceCode: req.provinceCode });
+  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...carried.notes, ...plan.notes, ...topo.notes, ...geometryNotes], report, outputs: plan.outputs, ms: performance.now() - t0 });
 }
 
 self.onmessage = (ev: MessageEvent<NormalizeRequest>) => {

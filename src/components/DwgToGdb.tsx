@@ -84,7 +84,7 @@ import {
 } from './icons';
 import { placeName } from '@/lib/gdb/planPlace';
 import { planUnitFromTitle } from '@/lib/dwg2gdb/qgis';
-import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes } from './PlanningCodes';
+import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes, usePlanPlace } from './PlanningCodes';
 
 type Picked = { path: string; file: File };
 type Loaded = Extract<DwgTt16Response, { type: 'loaded' }>;
@@ -1693,7 +1693,7 @@ function ExportDialog({
   const [withQgz, setWithQgz] = useState(true);
   const [withCad, setWithCad] = useState(true);
   const [projectName, setProjectName] = useState(defaultName);
-  const [diaDiem, setDiaDiem] = useState(defaultPlace);
+  const place = usePlanPlace(defaultPlace);
   const { progress, result, error } = state;
   const running = !!progress && !result && !error;
   const [urls, setUrls] = useState<{ zip: string; dxf: string | null } | null>(null);
@@ -1739,7 +1739,7 @@ function ExportDialog({
           {!result && (
             <div className="space-y-4">
               <PlanningCodeFields codes={codes} provinceCode={provinceCode} disabled={running} />
-              <PlaceField value={diaDiem} onChange={setDiaDiem} disabled={running} />
+              <PlaceField place={place} disabled={running} />
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="ui-check mt-0.5" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} disabled={running} />
                 <span className="text-zinc-700">
@@ -1958,9 +1958,10 @@ function ExportDialog({
               <button
                 className="ui-btn-primary"
                 onClick={() =>
+                  place.confirm() &&
                   onStart({
                     maHoSoQH: codes.maHoSo.trim(),
-                    diaDiem: diaDiem.trim(),
+                    diaDiem: place.value.trim(),
                     maThongTinQH: codes.maTT.trim(),
                     createMissing,
                     sourceInGhiChu,
@@ -1972,7 +1973,7 @@ function ExportDialog({
                 }
                 disabled={running || !codes.valid || !summary.length}
               >
-                {running ? 'Đang xuất…' : 'Xuất và tải về'}
+                {running ? 'Đang xuất…' : place.warned ? 'Vẫn xuất, để trống' : 'Xuất và tải về'}
               </button>
             </>
           )}

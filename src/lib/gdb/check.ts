@@ -405,7 +405,7 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     if (!f) continue;
     const want = `${typeName[t.type]}${t.type === 'string' ? ` ${t.length}` : ''}`;
     if (f.name !== t.name) issues.push({ level: 'warn', field: f.name, text: `Sai chữ hoa/thường — đúng là "${t.name}"`, hint: RULE_HINT.template });
-    if (f.type !== t.type || (t.type === 'string' && f.length < (t.length ?? 0)))
+    if (f.type !== t.type || (t.type === 'string' && f.length !== (t.length ?? f.length)))
       issues.push({ level: 'warn', field: f.name, text: `Kiểu ${typeName[f.type] ?? f.type}${f.type === 'string' ? ` ${f.length}` : ''} — mẫu là ${want}`, hint: RULE_HINT.template });
   }
   for (const [field, e] of fontErr)

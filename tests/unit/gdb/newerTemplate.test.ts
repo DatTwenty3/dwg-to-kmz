@@ -36,7 +36,7 @@ describe('the newer template', () => {
       expect(names(db, 'RanhGioiQuyHoach_A')).toContain('diaDiem');
       expect(names(db, 'RanhGioiQuyHoach_A')).not.toContain('diaDiemQH');
     }
-    expect(names('QuyHoach', 'ChucNangSuDungDat_A')).toContain('kyHieuOQH');
+    expect(schemaClass('QuyHoach', 'ChucNangSuDungDat_A')!.fields.find((f) => f.name === 'kyHieuOQH')).toMatchObject({ type: 'string', length: 50 });
     expect(names('HienTrang', 'ChucNangSuDungDat_A')).not.toContain('kyHieuOQH');
   });
 });
@@ -99,6 +99,15 @@ describe('/kiem-tra', () => {
     const c = find(check(table('ChucNangSuDungDat_A', 'QuyHoachSuDungDat', [{ tenDoiTuong: 'x', phanLoai: 'Đất giao thông' }])), 'ChucNangSuDungDat_A');
     expect(c.issues.find((i) => /trường theo mẫu/.test(i.text))?.example).toContain('kyHieuOQH');
     expect(c.fields.flatMap((f) => f.issues).filter((i) => /Phụ lục I/.test(i.text))).toEqual([]);
+    // Any other length than the template's is reported, as the site does.
+    const len = (n: number) => {
+      const t = table('ChucNangSuDungDat_A', 'QuyHoachSuDungDat', [{ tenDoiTuong: 'x', kyHieuOQH: null }]);
+      t.fields.find((f) => f.name === 'kyHieuOQH')!.length = n;
+      return find(check(t), 'ChucNangSuDungDat_A').issues.filter((i) => i.field === 'kyHieuOQH').map((i) => i.text);
+    };
+    expect(len(50)).toEqual([]);
+    expect(len(20)).toEqual(['Kiểu TEXT 20 — mẫu là TEXT 50']);
+    expect(len(100)).toEqual(['Kiểu TEXT 100 — mẫu là TEXT 50']);
     expect(catalogCheck('ChucNangSuDungDat_A', 'Đất cây xanh chuyên dụng', null).ok).toBe(true);
     expect(catalogCheck('ChucNangSuDungDat_A', 'Đất giao thông', 7).ok).toBe(true);
     // A Mục that names it: renamed as the export does. Perennial crops do not decide the Mục of an urban plan.

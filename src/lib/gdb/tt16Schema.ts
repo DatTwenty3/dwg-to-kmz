@@ -58,7 +58,7 @@ export function newerTemplate(s: Tt16Schema): Tt16Schema {
     if (c.name === 'RanhGioiQuyHoach_A')
       return c.fields.map((f) => (f.name === 'diaDiemQH' ? { ...f, name: 'diaDiem', required: true, formerly: 'diaDiemQH' } : f));
     if (c.name === 'ChucNangSuDungDat_A' && db === 'QuyHoach' && !c.fields.some((f) => f.name === 'kyHieuOQH'))
-      return c.fields.flatMap((f) => (f.name === 'kyHieuLoDat' ? [{ name: 'kyHieuOQH', alias: 'Ký hiệu ô quy hoạch', type: 'string' as const, length: 20 }, f] : [f]));
+      return c.fields.flatMap((f) => (f.name === 'kyHieuLoDat' ? [{ name: 'kyHieuOQH', alias: 'Ký hiệu ô quy hoạch', type: 'string' as const, length: 50 }, f] : [f]));
     return c.fields;
   };
   return {

@@ -9,7 +9,7 @@ import { parseMaHoSo, parseMaThongTin } from '@/lib/gdb/tt16';
 import type { NormalizeRequest, NormalizeResponse } from '@/workers/gdbNormalize.worker';
 import { IconAlert, IconCheckCircle, IconDownload, IconSpinner, IconX, IconXCircle } from './icons';
 import { placeFromReport } from '@/lib/gdb/planPlace';
-import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes } from './PlanningCodes';
+import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes, usePlanPlace } from './PlanningCodes';
 
 type Picked = { path: string; file: File };
 
@@ -38,7 +38,7 @@ export default function GdbNormalizeDialog({
   const sampleProvince = provinceCode ?? (parseMaHoSo(own.maHoSoQH)?.province || parseMaThongTin(own.maThongTinQH)?.province || '86');
   const codes = usePlanningCodes(own, sampleProvince);
   const { maHoSo, maTT } = codes;
-  const [diaDiem, setDiaDiem] = useState(() => placeFromReport(rep, provinceCode ?? parseMaHoSo(own.maHoSoQH)?.province ?? parseMaThongTin(own.maThongTinQH)?.province ?? null) ?? '');
+  const place = usePlanPlace(placeFromReport(rep, provinceCode ?? parseMaHoSo(own.maHoSoQH)?.province ?? parseMaThongTin(own.maThongTinQH)?.province ?? null) ?? '');
   // Only offered when a main database is really missing from the upload.
   const missing = rep.missingDatabases.filter((m) => CREATABLE.has(m.name));
   const [createMissing, setCreateMissing] = useState(true);
@@ -78,7 +78,7 @@ export default function GdbNormalizeDialog({
     w.onerror = () => setError('Trình duyệt dừng việc chuẩn hóa (thiếu bộ nhớ?). Hãy thử lại với ít geodatabase hơn.');
     w.postMessage({
       files,
-      options: { maHoSoQH: maHoSo.trim(), maThongTinQH: maTT.trim(), diaDiem: diaDiem.trim(), createMissingDatabases: missing.length > 0 && createMissing },
+      options: { maHoSoQH: maHoSo.trim(), maThongTinQH: maTT.trim(), diaDiem: place.value.trim(), createMissingDatabases: missing.length > 0 && createMissing },
       databases: Object.fromEntries(rep.gdbs.map((g) => [g.dir, g.database])),
       provinceCode: provinceCode ?? pHoSo.province,
     } satisfies NormalizeRequest);
@@ -110,7 +110,7 @@ export default function GdbNormalizeDialog({
           {!result && (
             <div className="space-y-4">
               <PlanningCodeFields codes={codes} provinceCode={provinceCode} disabled={running} />
-              <PlaceField value={diaDiem} onChange={setDiaDiem} disabled={running} />
+              <PlaceField place={place} disabled={running} />
               {missing.length > 0 && (
                 <label className="flex items-start gap-2">
                   <input type="checkbox" className="ui-check mt-0.5" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} disabled={running} />
@@ -217,8 +217,8 @@ export default function GdbNormalizeDialog({
               <button className="ui-btn-ghost" onClick={onClose} disabled={running}>
                 Hủy
               </button>
-              <button className="ui-btn-primary" onClick={start} disabled={running || !codes.valid}>
-                {running ? 'Đang chuẩn hóa…' : 'Chuẩn hóa và tải về'}
+              <button className="ui-btn-primary" onClick={() => place.confirm() && start()} disabled={running || !codes.valid}>
+                {running ? 'Đang chuẩn hóa…' : place.warned ? 'Vẫn chuẩn hóa, để trống' : 'Chuẩn hóa và tải về'}
               </button>
             </>
           )}

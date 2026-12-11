@@ -47,14 +47,70 @@ export function usePlanningCodes(own: { maHoSoQH: string; maThongTinQH: string }
   return { maHoSo, maTT, useSample, setMaHoSo, setMaTT, chooseSample, valid: !!parseMaHoSo(maHoSo) && !!parseMaThongTin(maTT), sampleProvince };
 }
 
+const PLACE_INPUT_ID = 'plan-place';
+
+export interface PlanPlace {
+  value: string;
+  set: (v: string) => void;
+  /** Nothing entered: the boundary would be written without its required diaDiem. */
+  empty: boolean;
+  /** The user was told so on the button; another click goes on without it. */
+  warned: boolean;
+  /** Call on the start button: false = empty and not told yet (told now, the field focused). */
+  confirm: () => boolean;
+}
+
 /** "Địa điểm quy hoạch": diaDiem of the planning boundary, a required field — read from the dossier, the user can correct it. */
-export function PlaceField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled: boolean }) {
+export function usePlanPlace(initial: string): PlanPlace {
+  const [value, setValue] = useState(initial);
+  const [warned, setWarned] = useState(false);
+  const empty = !value.trim();
+  return {
+    value,
+    set: (v) => {
+      setValue(v);
+      setWarned(false);
+    },
+    empty,
+    warned: warned && empty,
+    confirm: () => {
+      if (!empty || warned) return true;
+      setWarned(true);
+      const input = document.getElementById(PLACE_INPUT_ID);
+      input?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      input?.focus({ preventScroll: true });
+      return false;
+    },
+  };
+}
+
+export function PlaceField({ place, disabled }: { place: PlanPlace; disabled: boolean }) {
   return (
-    <label className="block">
-      <span className="ui-label">Địa điểm quy hoạch (diaDiem)</span>
-      <input className="ui-input mt-1 w-full" value={value} onChange={(e) => onChange(e.target.value)} placeholder="vd. Xã Ngũ Lạc, tỉnh Vĩnh Long" disabled={disabled} maxLength={250} />
-      {!value.trim() && <span className="mt-1 block text-[12px] text-amber-700">Trường bắt buộc của ranh quy hoạch — để trống sẽ bị báo lỗi.</span>}
-    </label>
+    <div>
+      <label className="block">
+        <span className="ui-label">
+          Địa điểm quy hoạch (diaDiem) <span className="text-red-600">*</span>
+        </span>
+        <input
+          id={PLACE_INPUT_ID}
+          className={`ui-input mt-1 w-full ${place.empty ? '!border-red-400 !bg-red-50' : ''}`}
+          value={place.value}
+          onChange={(e) => place.set(e.target.value)}
+          placeholder="vd. Xã Ngũ Lạc, tỉnh Vĩnh Long"
+          aria-invalid={place.empty}
+          disabled={disabled}
+          maxLength={250}
+        />
+      </label>
+      {place.empty && (
+        <p role="alert" className="mt-2 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700">
+          <IconAlert width={14} height={14} className="mt-0.5 shrink-0" />
+          {place.warned
+            ? 'Chưa nhập địa điểm quy hoạch — hồ sơ sẽ bị báo lỗi bắt buộc. Nhập tên xã/phường và tỉnh, hoặc bấm nút lần nữa để tiếp tục với ô trống.'
+            : 'Hồ sơ không ghi tên xã/phường nên app không tự điền được. Hãy nhập — để trống là lỗi bắt buộc sửa.'}
+        </p>
+      )}
+    </div>
   );
 }
 

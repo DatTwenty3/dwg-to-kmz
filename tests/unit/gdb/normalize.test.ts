@@ -56,7 +56,7 @@ describe('missing databases', () => {
   });
 });
 
-const OPTS = { maHoSoQH: '86QHC1000001', maThongTinQH: '862511000001', createMissingDatabases: true };
+const OPTS = { maHoSoQH: process.env.NORM_MAHOSO ?? '86QHC1000001', maThongTinQH: process.env.NORM_MATHONGTIN ?? '862511000001', createMissingDatabases: true };
 
 // One GDAL for the whole file, like the browser worker (gdal3.js keeps global state); each run writes to its own
 // output prefix in the shared output folder.
@@ -73,7 +73,7 @@ const gdal = () =>
     return initGdalJs({ path: 'node_modules/gdal3.js/dist/package', dest: `${WORK}/out`, logHandler: () => {}, errorHandler: (m: string) => errs.push(m) });
   })());
 
-async function normalizeFixture(dir: string, tag: string) {
+async function normalizeFixture(dir: string, tag: string, place?: string) {
   const entries = walk(dir, join(dir, '..'));
   const before = await runCheck(entries, undefined, { provinceCode: '86' });
   const { gdbs } = collectGdbs(entries);
@@ -93,7 +93,7 @@ async function normalizeFixture(dir: string, tag: string) {
   }
   // Topology fixed first, as the worker does: changed classes are read from GeoJSON (zipped, opened with the rest).
   const t1 = Date.now();
-  const diaDiem = placeFromReport(before, '86') ?? 'Xã thử nghiệm, tỉnh Vĩnh Long';
+  const diaDiem = place ?? placeFromReport(before, '86') ?? 'Xã thử nghiệm, tỉnh Vĩnh Long';
   const topo = fixSourceTopology(sources, { diaDiem });
   const topoMs = Date.now() - t1;
   for (const s of sources) s.topology = topo.overrides.get(s.key);
@@ -335,11 +335,11 @@ for (const [tag, dir] of [
 }
 
 // Chuẩn hóa một HoSoGIS bất kỳ từ dòng lệnh, như nút "Chuẩn hóa TT16":
-//   NORM_DIR=<thư mục HoSoGIS> NORM_OUT=<thư mục ghi> npx vitest run tests/unit/gdb/normalize.test.ts -t "NORM_DIR"
+//   NORM_DIR=<thư mục HoSoGIS> NORM_OUT=<thư mục ghi> NORM_PLACE="Xã …, tỉnh …" npx vitest run tests/unit/gdb/normalize.test.ts -t "NORM_DIR"
 const NORM_DIR = process.env.NORM_DIR;
 describe.skipIf(!NORM_DIR || !existsSync(NORM_DIR))('Chuẩn hóa TT16 — NORM_DIR', () => {
   it('normalises the folder and audits what was written', async () => {
-    const { after, audit, topo, topoMs, ms, outEntries } = await normalizeFixture(NORM_DIR!, 'normdir');
+    const { after, audit, topo, topoMs, ms, outEntries } = await normalizeFixture(NORM_DIR!, 'normdir', process.env.NORM_PLACE);
     const out = process.env.NORM_OUT;
     if (out) {
       for (const e of outEntries) {
@@ -352,7 +352,11 @@ describe.skipIf(!NORM_DIR || !existsSync(NORM_DIR))('Chuẩn hóa TT16 — NORM_
       topoMs,
       ms,
       topoNotes: topo.notes,
-      check: after.gdbs.map((g) => ({ name: g.database, errors: g.counts.errors, warnings: g.counts.warnings })),
+      check: after.gdbs.map((g) => ({ name: g.database, errors: g.counts.errors, warnings: g.counts.warnings,
+        details: [...g.issues, ...g.datasets.flatMap((d) => [...d.issues, ...d.classes.flatMap((c) => [...c.issues, ...c.fields.flatMap((f) => f.issues)].map((x) => ({ ...x, text: `${c.name}: ${x.text}` })))]), ...g.rootClasses.flatMap((c) => [...c.issues, ...c.fields.flatMap((f) => f.issues)].map((x) => ({ ...x, text: `${c.name}: ${x.text}` })))]
+          .filter((x) => x.level !== 'info')
+          .map((x) => `${x.level} ${x.text} ${x.example ?? ''}`),
+      })),
       audit: audit.map((a) => ({ db: a.db, note: a.note, found: a.found })),
     };
     if (out) writeFileSync(join(out, 'CHUANHOA_BAOCAO.json'), JSON.stringify(report, null, 2));

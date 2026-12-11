@@ -561,6 +561,29 @@ function underRoad(hole: Ring, roads: Multi[]): boolean {
   return !!r && multiArea(r) >= 0.5 * ringArea(hole);
 }
 
+/** A road surface that is a land-use parcel over again (the same outline, ≥ 90 %) though the parcel is no road land: one
+ *  hatch read twice, as land by its colour and as a road by a misnamed layer (Long Hiệp: the commercial areas, 84 ha, on
+ *  layer "DUONG NHUA"). The colour is right, so the parcel stays and the road surface goes. */
+function roadCopies(roads: GisFeature[], land: GisFeature[]): Set<GisFeature> {
+  const out = new Set<GisFeature>();
+  const parcels = land.filter((f) => f.geometry.type === 'MultiPolygon' && f.phanLoai && !/giao thông|lòng đường/i.test(f.phanLoai)).map((f) => ({ m: geomOf(f), a: multiArea(geomOf(f)), b: multiBox(geomOf(f)) }));
+  for (const f of roads) {
+    if (f.geometry.type !== 'MultiPolygon') continue;
+    const m = geomOf(f);
+    const a = multiArea(m);
+    const b = multiBox(m);
+    for (const p of parcels) {
+      if (Math.min(a, p.a) < 0.9 * Math.max(a, p.a) || !boxesMeet(p.b, b)) continue;
+      const x = attempt('intersection', m, [p.m]);
+      if (x && multiArea(x) >= 0.9 * Math.max(a, p.a)) {
+        out.add(f);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 /** Land use cut where it lies on the road surfaces (hosoquyhoach.gis.vn "Lô đất đè giao thông": a parcel is cut along the
  *  red line, the road is no parcel's). Returns the parcels and how many were cut. */
 function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
@@ -1560,6 +1583,8 @@ export interface TopologyStats {
   /** Land-use parcels cut where they lay on a road surface (and those wholly under one, dropped). */
   landRoadCut: number;
   landRoadDropped: number;
+  /** Road surfaces removed: the same polygon as a parcel that is no road land (roadCopies). */
+  roadCopies: number;
 }
 
 const BOUNDARY_CLASSES = /^RanhGioiQuyHoach_/;
@@ -1592,11 +1617,19 @@ export function planningArea(classes: readonly TopologyClass[], boundary: Vec2[]
 
 /** Makes the classes right as written above (in place); returns what was done. `area0` (if given) is the planning area. */
 export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, area0?: Multi | null): TopologyStats {
-  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0 };
+  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0 };
   // `area0`: the planning area as a whole (parts, holes) — the one the check after writing measures with.
   const ranh = area0 !== undefined ? area0 : planningArea(classes, boundary);
   const area = ranh ? new Area(ranh) : null;
   // The road surfaces first: the land use is cut by them as they are written.
+  const land = classes.filter((c) => LAND_USE_CLASS.test(c.cls)).flatMap((c) => c.features);
+  if (land.length)
+    for (const c of classes) {
+      if (!ROAD_AREA_CLASS.test(c.cls)) continue;
+      const copies = roadCopies(c.features, land);
+      st.roadCopies += copies.size;
+      if (copies.size) c.features = c.features.filter((f) => !copies.has(f));
+    }
   const order = classes.slice().sort((a, b) => Number(ROAD_AREA_CLASS.test(b.cls)) - Number(ROAD_AREA_CLASS.test(a.cls)));
   for (const c of order) {
     const isRanh = BOUNDARY_CLASSES.test(c.cls);
@@ -1825,6 +1858,7 @@ export function topologyNotes(s: TopologyStats): string[] {
   if (s.slivers) n.push(`Gộp ${s.slivers} vùng mảnh / mảnh vụn < 0,5 m² vào lô liền kề`);
   if (s.partsSplit) n.push(`Tách đa giác nhiều mảnh: +${s.partsSplit} đối tượng (mỗi mảnh rời một đối tượng)`);
   if (s.jags) n.push(`Gộp / bỏ ${s.jags} đỉnh trùng (< 1 cm) / cạnh ngắn (1–5 cm), chèn đỉnh chung vào biên lô liền kề`);
+  if (s.roadCopies) n.push(`Bỏ ${s.roadCopies} vùng mặt đường trùng khít lô đất không phải đất giao thông (layer đặt nhầm tên) — giữ lô đất`);
   if (s.landRoadCut || s.landRoadDropped)
     n.push(`Khoét ${s.landRoadCut} lô đất đè lên vùng mặt đường (MangLuoiGiaoThongDuongBo_A)${s.landRoadDropped ? `, bỏ ${s.landRoadDropped} lô nằm trọn dưới mặt đường` : ''}`);
   return n;

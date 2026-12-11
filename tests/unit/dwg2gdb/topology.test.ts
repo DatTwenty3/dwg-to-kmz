@@ -394,6 +394,17 @@ describe('topology of the written features', () => {
     expect(auditTopology([road, land], R).filter(fixable)).toEqual([]);
   });
 
+  it('a road surface that is a parcel of another use over again goes, the parcel stays (Long Hiệp: commercial areas on layer "DUONG NHUA")', () => {
+    const ranh: Vec2[] = [[-100, -100], [300, -100], [300, 300], [-100, 300]];
+    const road: TopologyClass = { cls: 'MangLuoiGiaoThongDuongBo_A', geom: 'A', features: [area('Lòng đường', box(0, 0, 100, 100)), area('Lòng đường', box(120, 0, 140, 100))] };
+    const land = A([area('Đất xây dựng các chức năng khác', box(0, 0, 100, 101)), area('Đất giao thông', box(120, 0, 140, 100))]);
+    const s = fixTopology([road, land], ranh);
+    expect(s.roadCopies).toBe(1);
+    // The parcel is whole; road land under the road surface is still the road's.
+    expect(land.features.map((f) => [f.phanLoai, Math.round(multiArea(polys(f)))])).toEqual([['Đất xây dựng các chức năng khác', 10100]]);
+    expect(road.features.map((f) => Math.round(multiArea(polys(f))))).toEqual([2000]);
+  });
+
   it('a pipe ending 0,49 m beside another it runs along is joined to it by a stub (Bình Phú QuyHoach cấp nước 27/9)', () => {
     const W = (features: GisFeature[]): TopologyClass => ({ cls: 'MangLuoiCapNuoc_L', geom: 'L', features });
     const c = W([line('Ống', [0, 0], [0, 100]), line('Ống', [0.49, 3.4], [2, -300])]);

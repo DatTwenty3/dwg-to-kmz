@@ -748,7 +748,9 @@ export default function GdbChecker() {
         if (m.type === 'error') setError(`Không đọc được dữ liệu: ${m.message}`);
         else if (!m.report.gdbs.length)
           setError(
-            m.zipCount
+            files.some((f) => /\.(rar|7z)$/i.test(f.path))
+              ? 'Chưa đọc được .rar / .7z — hãy giải nén rồi chọn thư mục.'
+              : m.zipCount
               ? 'Không tìm thấy geodatabase (.gdb) nào trong file .zip — hãy nén cả thư mục .gdb (hoặc thư mục HoSoGIS).'
               : 'Không tìm thấy geodatabase (.gdb) nào — hãy chọn thư mục .gdb, thư mục HoSoGIS, hoặc file .zip chứa chúng.',
           );

@@ -2,7 +2,7 @@
 // clipping of all the gaps fail, and 249 ha of road land were left out of the export).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
-import { intersectPieces, missingRoadLand } from '@/lib/dwg2gdb/roadLand';
+import { intersectPieces, missingRoadLand, byTiles } from '@/lib/dwg2gdb/roadLand';
 import { fixTopology, topologyNotes, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import polygonClipping from '@/lib/vendor/polygonClipping';
 
@@ -53,5 +53,29 @@ describe('road land of gaps the clipping cannot do in one go', () => {
     const notes = topologyNotes(s);
     expect(notes[0]).toMatch(/^QuyHoach: Còn khoảng 2,5 ha khe hở/);
     expect(notes[1]).toMatch(/^HienTrang: Không tính được phần đất giao thông/);
+  });
+});
+
+describe('the open land computed tile by tile', () => {
+  it('is the area no parcel covers', () => {
+    const r = byTiles('difference', [[box(0, 0, 1000, 1000)]], [[[box(0, 0, 400, 1000)]], [[box(410, 0, 1000, 990)]]]);
+    expect(r.lostM2).toBe(0);
+    expect(multiArea(r.m)).toBeCloseTo(10 * 1000 + 590 * 10, 3);
+    expect(r.m).toHaveLength(1);
+  });
+});
+
+describe('a canal beside a road is not road land', () => {
+  // A 5 m road (centre line at y = 0) and an uncoloured 18 m canal between two parcels; red lines on another road.
+  const ranh = [[box(0, -200, 1000, 200)]];
+  const parcels = [[[box(0, -200, 1000, -2.5)]], [[box(0, 20.5, 1000, 200)]]];
+  const red = [[[-500, 900], [-400, 900]]];
+  it('without red lines the strip is as symmetrical as the narrow side allows', () => {
+    const r = missingRoadLand(parcels, ranh, [], [[[0, 0], [1000, 0]]], red)!;
+    expect(multiArea(r.m)).toBeCloseTo(1000 * (2.5 + 4.5), 0);
+  });
+  it('water kept in its own class is taken off', () => {
+    const r = missingRoadLand(parcels, ranh, [], [[[0, 0], [1000, 0]]], red, [[[box(0, 2.5, 1000, 20.5)]]])!;
+    expect(multiArea(r.m)).toBeCloseTo(5000, 0);
   });
 });

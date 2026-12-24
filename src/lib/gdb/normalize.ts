@@ -42,6 +42,8 @@ export interface NormalizeSource {
   /** Classes (lower-case name) read from another dataset instead: the GeoJSON of `fixSourceTopology` (same fields);
    *  '' = no feature left (the class is written empty). */
   topology?: Map<string, string>;
+  /** Class (lower-case) → template fields only that GeoJSON has (`SourceTopologyFix.added`). */
+  added?: Map<string, string[]>;
 }
 
 export interface NormalizeStep {
@@ -174,7 +176,7 @@ function sourceField(f: Tt16SchemaField, cls: GdbClass): GdbClass['fields'][numb
 }
 
 /** SELECT list mapping a source class onto the fields of its template class (matched case-insensitively). */
-function templateSelect(spec: Tt16SchemaClass, cls: GdbClass, db: string, o: NormalizeOptions): string {
+function templateSelect(spec: Tt16SchemaClass, cls: GdbClass, db: string, o: NormalizeOptions, added: readonly string[] = []): string {
   const fixed = codeValues(db, spec.name, o);
   const entered: Record<string, string> = spec.name === PLACE_CLASS && o.diaDiem?.trim() ? { [PLACE_FIELD]: lit(o.diaDiem.trim()) } : {};
   const cols: string[] = [];
@@ -183,7 +185,7 @@ function templateSelect(spec: Tt16SchemaClass, cls: GdbClass, db: string, o: Nor
     // dienTich of an area is always its shape's area (hosoquyhoach.gis.vn reports a written area that differs as an
     // error; a source value is often the drawing's before the topology fix, or wrong).
     const measured = f.name === 'dienTich' && spec.geom === 'A' ? 'OGR_GEOM_AREA' : null;
-    const value = fixed[f.name] ?? entered[f.name] ?? measured ?? (src && src.type !== 'geometry' && src.type !== 'objectid' ? ident(src.name) : defaultValue(db, f.name, spec.geom));
+    const value = fixed[f.name] ?? entered[f.name] ?? measured ?? (added.includes(f.name) ? ident(f.name) : null) ?? (src && src.type !== 'geometry' && src.type !== 'objectid' ? ident(src.name) : defaultValue(db, f.name, spec.geom));
     if (value === null) continue;
     cols.push(f.type === 'string' ? `CAST(${value} AS character(${f.length ?? 255})) AS ${f.name}` : `${value} AS ${f.name}`);
   }
@@ -395,7 +397,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
           source: fixed ?? src.key,
           label: `${ds.name} / ${spec.name}`,
           features: cls.rowCount,
-          args: ['-append', '-preserve_fid', ...makeValid(spec.geom), ...reproject(cls, wkt), '-sql', `SELECT ${templateSelect(spec, cls, db.name, o)} FROM ${ident(cls.name)}`, '-nln', spec.name],
+          args: ['-append', '-preserve_fid', ...makeValid(spec.geom), ...reproject(cls, wkt), '-sql', `SELECT ${templateSelect(spec, cls, db.name, o, fixed ? src.added?.get(cls.name.toLowerCase()) : undefined)} FROM ${ident(cls.name)}`, '-nln', spec.name],
         });
       }
     if (!src) return;

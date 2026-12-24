@@ -56,7 +56,12 @@ function halfWidths(l: Hit | null, r: Hit | null): [number | null, number | null
   // One red line: a parcel edge on the other side counts as far as a road symmetrical about its centre line goes.
   if (l?.red) return [l.d, r ? Math.min(r.d, Math.max(l.d * 1.25, l.d + 2)) : l.d];
   if (r?.red) return [l ? Math.min(l.d, Math.max(r.d * 1.25, r.d + 2)) : r.d, r.d];
-  if (l && r && l.d + r.d <= NO_RED_WIDTH_M) return [l.d, r.d];
+  // No red line at all: as symmetrical as with one, or an uncoloured canal beside the road would be road land.
+  if (l && r && l.d + r.d <= NO_RED_WIDTH_M) {
+    const m = Math.min(l.d, r.d);
+    const most = Math.max(m * 1.25, m + 2);
+    return [Math.min(l.d, most), Math.min(r.d, most)];
+  }
   return [null, null];
 }
 
@@ -135,19 +140,103 @@ export function intersectPieces(a: Multi, b: Multi): { m: Multi; lostM2: number 
   return { m: out, lostM2 };
 }
 
+/** Polygons cut at tile edges made one again: all at once, else by halves, so a spot that fails leaves one seam only. */
+function joinTiles(polys: Multi): Multi {
+  if (polys.length < 2) return polys;
+  const all = union(polys.map((p) => [p]));
+  if (all) return all;
+  if (polys.length === 2) return polys;
+  const [x0, y0, x1, y1] = bounds(polys);
+  const axis = x1 - x0 >= y1 - y0 ? 0 : 1;
+  const mid = (p: Pt[][]) => {
+    const b = bounds([p]);
+    return b[axis] + b[axis + 2];
+  };
+  const list = polys.slice().sort((p, q) => mid(p) - mid(q));
+  const half = list.length >> 1;
+  const a = joinTiles(list.slice(0, half));
+  const b = joinTiles(list.slice(half));
+  const both = attempt('union', a, [b]);
+  if (both) return both;
+  // The two halves cannot be joined as wholes: polygon by polygon, those that touch.
+  const out = a.slice();
+  for (const p of b) {
+    const box = bounds([p]);
+    const touch = out.filter((q) => {
+      const c = bounds([q]);
+      return c[0] <= box[2] && c[2] >= box[0] && c[1] <= box[3] && c[3] >= box[1];
+    });
+    const j = touch.length ? attempt('union', [p], touch.map((q) => [q])) : null;
+    if (!j) {
+      out.push(p);
+      continue;
+    }
+    for (const q of touch) out.splice(out.indexOf(q), 1);
+    out.push(...j);
+  }
+  return out;
+}
+
+/** Tiles of this size are tried first: small enough to clip fast, so a failing one costs little. */
+const TILE_M = 600;
+
+/**
+ * a − rest (or a ∩ rest) tile by tile, for what cannot be clipped in one go (An Trường: one pair of nearly coincident
+ * edges, no road land at all): a tile that fails is cut in four until the bad spot is alone.
+ */
+export function byTiles(op: 'difference' | 'intersection', a: Multi, rest: Multi[]): { m: Multi; lostM2: number } {
+  const parts = rest.flat();
+  const [X0, Y0, X1, Y1] = bounds(a);
+  const nx = Math.max(1, Math.ceil((X1 - X0) / TILE_M));
+  const ny = Math.max(1, Math.ceil((Y1 - Y0) / TILE_M));
+  // Which polygons reach which tile (the box of a road network covers them all: its cut tells).
+  const cells = new Map<number, number[]>();
+  const cell = (v: number, from: number, n: number) => Math.max(0, Math.min(n - 1, Math.floor((v - from) / TILE_M)));
+  parts.forEach((p, k) => {
+    const b = bounds([p]);
+    for (let i = cell(b[0] - 1, X0, nx); i <= cell(b[2] + 1, X0, nx); i++) for (let j = cell(b[1] - 1, Y0, ny); j <= cell(b[3] + 1, Y0, ny); j++) cells.set(i * ny + j, [...(cells.get(i * ny + j) ?? []), k]);
+  });
+  const out: Multi = [];
+  let lostM2 = 0;
+  const one = (from: Multi, near: Multi[], [x0, y0, x1, y1]: [number, number, number, number]) => {
+    const here = cutToBox(from, [x0, y0, x1, y1]);
+    if (!here.length) return;
+    // (1 m more: its cut edge stays outside)
+    const rs = near.map((p) => cutToBox(p, [x0 - 1, y0 - 1, x1 + 1, y1 + 1])).filter((p) => p.length);
+    if (!rs.length) return void (op === 'difference' && out.push(...here));
+    const u = union(rs);
+    const r = u ? attempt(op, here, [u]) : null;
+    if (r) return void out.push(...r);
+    if (Math.max(x1 - x0, y1 - y0) <= MIN_TILE_M) return void (lostM2 += multiArea(here));
+    const mx = (x0 + x1) / 2;
+    const my = (y0 + y1) / 2;
+    one(here, rs, [x0, y0, mx, my]);
+    one(here, rs, [mx, y0, x1, my]);
+    one(here, rs, [x0, my, mx, y1]);
+    one(here, rs, [mx, my, x1, y1]);
+  };
+  for (let i = 0; i < nx; i++) {
+    const strip = cutToBox(a, [X0 + i * TILE_M, Y0, Math.min(X1, X0 + (i + 1) * TILE_M), Y1]);
+    for (let j = 0; j < ny; j++)
+      one(strip, (cells.get(i * ny + j) ?? []).map((k) => [parts[k]]), [X0 + i * TILE_M, Y0 + j * TILE_M, Math.min(X1, X0 + (i + 1) * TILE_M), Math.min(Y1, Y0 + (j + 1) * TILE_M)]);
+  }
+  return { m: joinTiles(out), lostM2 };
+}
+
 /**
  * The road land missing from the land use: the part of the planning area no parcel covers that the drawing shows to be
  * road. `surfaces` = road surface polygons, `centre` = road centre lines, `red` = red lines (no strips without any).
- * `lostM2` = the part of the gaps that could not be computed; null when nothing could.
+ * `others` = land the plan keeps in other classes (water): never road.
+ * `lostM2` = the part of the gaps that could not be computed.
  */
-export function missingRoadLand(parcels: Multi[], ranh: Multi, surfaces: Multi[], centre: Line[], red: Line[]): { m: Multi; lostM2: number } | null {
+export function missingRoadLand(parcels: Multi[], ranh: Multi, surfaces: Multi[], centre: Line[], red: Line[], others: Multi[] = []): { m: Multi; lostM2: number } {
   const none = { m: [], lostM2: 0 };
   if (!surfaces.length && (!red.length || !centre.length)) return none;
   const whole = union(parcels);
   const g = difference(ranh, whole ? [whole] : parcels);
-  if (g.failed) return null;
-  const gap = g.m.filter((p) => !isSliver(p));
-  if (!gap.length) return none;
+  const open = g.failed ? byTiles('difference', ranh, parcels) : { m: g.m, lostM2: 0 };
+  const gap = open.m.filter((p) => !isSliver(p));
+  if (!gap.length) return open.lostM2 ? { m: [], lostM2: open.lostM2 } : none;
   const road: Multi[] = surfaces.slice();
   if (red.length) {
     const index = new SegIndex(REACH_M);
@@ -160,16 +249,18 @@ export function missingRoadLand(parcels: Multi[], ranh: Multi, surfaces: Multi[]
       road.push(...(u ? (u.length ? [u] : []) : s));
     }
   }
+  // (Strips that cannot be made one, An Trường: clipped tile by tile.)
   const all = union(road);
-  if (!all) return null;
-  if (!all.length) return none;
-  const once = attempt('intersection', gap, [all]);
-  const found = once ? { m: once, lostM2: 0 } : intersectPieces(gap, all);
+  if (all && !all.length) return none;
+  const once = all && attempt('intersection', gap, [all]);
+  const found = once ? { m: once, lostM2: 0 } : all ? intersectPieces(gap, all) : byTiles('intersection', gap, road);
+  found.lostM2 += open.lostM2;
   // The tiles of a polygon cut in four are one again.
-  const joined = once ? once : (union(found.m.map((p) => [p])) ?? found.m);
+  const joined = once ? once : joinTiles(found.m);
   const inside = joined.filter((p) => !isSliver(p));
   if (!inside.length) return { m: [], lostM2: found.lostM2 };
-  const left = difference(gap, [inside]);
+  const l0 = difference(gap, [inside]);
+  const left = l0.failed ? byTiles('difference', gap, [inside]) : l0;
   // Corners of junctions and bends, small and mostly bordered by the road.
   const edges = new SegIndex(REACH_M);
   inside.forEach((p) => p.forEach((r) => r.forEach((x, k) => k && edges.add({ a: r[k - 1], b: x, owner: 0, part: 0, k }))));
@@ -183,6 +274,14 @@ export function missingRoadLand(parcels: Multi[], ranh: Multi, surfaces: Multi[]
     }
     return shared >= 0.4 * ringLength(r);
   });
-  const out = union([inside, ...corners.map((p) => [p])]) ?? inside;
+  let out = corners.length ? joinTiles([...inside, ...corners]) : inside;
+  if (others.length) {
+    const boxes = others.map((m) => bounds(m));
+    out = out.flatMap((p) => {
+      const b = bounds([p]);
+      const near = others.filter((_, k) => boxes[k][0] < b[2] && boxes[k][2] > b[0] && boxes[k][1] < b[3] && boxes[k][3] > b[1]);
+      return near.length ? difference([p], near).m.filter((q) => !isSliver(q)) : [p];
+    });
+  }
   return { m: multiArea(out) > 1 ? out : [], lostM2: found.lostM2 };
 }

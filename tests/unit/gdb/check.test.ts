@@ -155,6 +155,10 @@ describe('checkGdb (synthetic catalog)', () => {
   });
 
   it('flags a wrong file name and guesses the database from its datasets', () => {
+    // A right name on the wrong content is told, the name still decides.
+    const wrong = checkGdb({ name: 'HienTrang.gdb', dir: 'HienTrang.gdb' }, { datasets: ['QuyHoachGiaoThong', 'QuyHoachCapNuoc', 'QuyHoachCapDien', 'QuyHoachSuDungDat'], classes: [], tables: [] });
+    expect(wrong.database).toBe('HienTrang');
+    expect(wrong.issues[0].text).toMatch(/Nội dung giống QuyHoach\.gdb \(4\/\d+ nhóm\)/);
     const r = checkGdb({ name: 'QH_2050.gdb', dir: 'QH_2050.gdb' }, { datasets: ['QuyHoachGiaoThong', 'QuyHoachCapNuoc'], classes: [], tables: [] });
     expect(r.nameStatus).toBe('error');
     expect(r.database).toBe('QuyHoach');

@@ -329,11 +329,59 @@ describe('topology of the written features', () => {
   });
 
   it('the planning boundary drawn on a land-use layer is not a parcel', () => {
-    const ranh: Vec2[] = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]];
-    const c = A([area('Đất trồng lúa', box(0.2, 0, 1000, 999.9)), area('Đất ở', box(100, 100, 200, 200))]);
+    const ranh: Vec2[] = [[0, 0], [2000, 0], [2000, 2000], [0, 2000]];
+    const c = A([area('Đất trồng lúa', box(0.2, 0, 2000, 1999.9)), area('Đất ở', box(100, 100, 200, 200))]);
     const s = fixTopology([c], ranh);
     expect(s.boundaryCopies).toBe(1);
     expect(c.features.map((f) => f.phanLoai)).toEqual(['Đất ở']);
+  });
+
+  it('a detailed plan of one parcel keeps that parcel although it is the boundary', () => {
+    const ranh: Vec2[] = [[0, 0], [700, 0], [700, 700], [0, 700]];
+    const c = A([area('Đất công nghiệp', box(0, 0, 700, 700)), area('Đất cây xanh', box(100, 100, 150, 150))]);
+    const s = fixTopology([c], ranh);
+    expect(s.boundaryCopies).toBe(0);
+    expect(Object.fromEntries(c.features.map((f) => [f.phanLoai, multiArea(polys(f))]))).toEqual({ 'Đất công nghiệp': 490_000 - 2500, 'Đất cây xanh': 2500 });
+  });
+
+  it('two planning zones both count, a boundary written twice is one', () => {
+    const R = (...features: GisFeature[]): TopologyClass => ({ cls: 'RanhGioiQuyHoach_A', geom: 'A', features });
+    const ranh = R(area('Ranh', box(0, 0, 1000, 1000)), area('Ranh', box(0, 0, 1000, 1000.0001)), area('Ranh', box(3000, 0, 3900, 1000)));
+    const c = A([area('Đất ở', box(100, 100, 200, 200)), area('Đất công nghiệp', box(3100, 100, 3800, 900)), area('Đất ở', box(2000, 0, 2100, 100))]);
+    const s = fixTopology([ranh, c], null);
+    expect(ranh.features).toHaveLength(2);
+    expect(s).toMatchObject({ boundaryTwice: 1, outside: 1 });
+    expect(c.features.map((f) => f.phanLoai)).toEqual(['Đất ở', 'Đất công nghiệp']);
+    expect(topologyNotes(s).join()).toMatch(/Bỏ 1 dòng ranh quy hoạch ghi trùng/);
+  });
+
+  it('a land-use class emptied by the fix is told', () => {
+    const c = A([area('Đất ở', box(5000, 0, 5100, 100))]);
+    expect(topologyNotes(fixTopology([c], BIG)).join()).toMatch(/ChucNangSuDungDat_A: không còn đối tượng nào/);
+  });
+
+  it('a line loses its edges under 5 cm, corners too, but not a node another line uses', () => {
+    const c = L([line('Đường', [0, 0], [10, 0], [10, 0.03], [20, 5]), line('Khác', [100, 0], [110, 0], [110, 0.03], [120, 5]), line('Khác nữa', [110, 0], [110, -20])]);
+    expect(auditTopology([{ ...c }], null)[0].jags).toBeGreaterThan(0);
+    fixTopology([c], null);
+    expect(lines(c.features[0])[0]).toHaveLength(3);
+    expect(lines(c.features[1])[0]).toEqual([[100, 0], [110, 0], [120, 5]]);
+    expect(auditTopology([c], null).filter((a) => a.jags || a.left)).toEqual([]);
+  });
+
+  it('two network lines ending 2 cm beside each other settle in one run (An Trường: a stub added and dropped on every run)', () => {
+    const c: TopologyClass = { cls: 'MangLuoiCapNuoc_L', geom: 'L', features: [line('Ống', [182.5356, 349.6062], [104.7886, 179.0692], [-1.8444, -3.0108]), line('Ống', [-0.0605, 0.0354], [-0.0824, 0.0482], [-91.2134, -158.1328], [-250.9784, -435.9748])] };
+    fixTopology([c], null);
+    const again = fixTopology([c], null);
+    expect(again).toMatchObject({ jags: 0, snapped: 0, cutBack: 0 });
+    expect(auditTopology([c], null).filter(fixable)).toEqual([]);
+  });
+
+  it('the open land is listed place by place, the biggest first', () => {
+    const land = A([area('Đất ở', box(0, 0, 400, 1000)), area('Đất ở', box(430, 0, 900, 1000)), area('Đất ở', box(900, 0, 1000, 300))]);
+    const a = auditTopology([land], [[box(0, 0, 1000, 1000)]]).find((x) => x.uncoveredM2)!;
+    expect(a).toMatchObject({ uncoveredM2: 100_000, openPlaces: 2 });
+    expect(a.spots!.uncovered!.map((p) => p.at)).toEqual([[950, 650], [415, 500]]);
   });
 
   it('vertices closer than 1 mm are merged', () => {

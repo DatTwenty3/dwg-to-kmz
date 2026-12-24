@@ -12,12 +12,15 @@ export default function BrandLoader({
   show,
   stage,
   percent,
+  onCancel,
 }: {
   show: boolean;
   /** What is going on ("Đọc QH06…", "Ghi QuyHoach.gdb…"). */
   stage?: string | null;
   /** 0–100 when known; otherwise an indeterminate bar. */
   percent?: number | null;
+  /** Shows a "Hủy" button: the caller stops the work. */
+  onCancel?: () => void;
 }) {
   if (!show) return null;
   const known = typeof percent === 'number' && Number.isFinite(percent);
@@ -49,6 +52,11 @@ export default function BrandLoader({
           {stage || 'Đang xử lý'}
           {known && <span className="tabular-nums text-zinc-400"> · {Math.round(pct)}%</span>}
         </p>
+        {onCancel && (
+          <button className="ui-btn-ghost mt-4" onClick={onCancel}>
+            Hủy
+          </button>
+        )}
       </div>
     </div>
   );

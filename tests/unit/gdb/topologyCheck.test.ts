@@ -120,8 +120,8 @@ describe.skipIf(!existsSync(FIXTURE_HOSOGIS))('one region with two land uses, Nh
       const f = join(dir, n);
       return statSync(f).isDirectory() ? walk(f, root) : [{ path: relative(root, f).replace(/\\/g, '/'), read: async () => readFileSync(f) }];
     });
-  const cemetery = 'Đất nghĩa trang, nghĩa địa (Hiện trạng)';
-  const homes = 'Đất ở (Hiện trạng)';
+  const cemetery = 'Đất nghĩa trang, nghĩa địa';
+  const homes = 'Đất ở';
 
   it('the row order does not matter, the conflicts are listed once per pair of kinds, and the choice is followed', async () => {
     const g = collectGdbs(walk(FIXTURE_HOSOGIS, join(FIXTURE_HOSOGIS, '..'))).gdbs.find((x) => /^hientrang/i.test(x.name))!;
@@ -143,7 +143,7 @@ describe.skipIf(!existsSync(FIXTURE_HOSOGIS))('one region with two land uses, Nh
     const b = ha(true);
     for (const k of Object.keys(a.by)) expect(b.by[k], k).toBeCloseTo(a.by[k], 1);
     expect(a.by[cemetery]).toBeCloseTo(4.26, 1);
-    expect(a.notes).toMatch(/giữ "Đất nghĩa trang, nghĩa địa \(Hiện trạng\)", bỏ "Đất ở \(Hiện trạng\)" \(OBJECTID giữ\/bỏ: \d+\/\d+/);
+    expect(a.notes).toMatch(/giữ "Đất nghĩa trang, nghĩa địa", bỏ "Đất ở" \(OBJECTID giữ\/bỏ: \d+\/\d+/);
     const chosen = ha(false, { [c.key]: homes });
     expect(chosen.by[cemetery]).toBeCloseTo(4.26 - 2.26, 1);
   }, 60_000);

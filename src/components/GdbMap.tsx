@@ -24,6 +24,8 @@ export interface MapPlace {
   token: number;
   ids: number[];
   at?: [number, number];
+  /** Metres across the place (open land), for the zoom. */
+  size?: number;
 }
 
 export default function GdbMap({
@@ -116,7 +118,7 @@ export default function GdbMap({
     if (place && marked && (marked.entities.length || place.at)) {
       // The spot when there is one (a gap on a 60 km boundary), else the objects.
       const [[x0, y0], [x1, y1]] = place.at ? [place.at, place.at] : robustBBox(marked.entities.slice(0, 1));
-      const pad = Math.max(place.at ? 0.0002 : 0.0004, 0.4 * Math.max(x1 - x0, y1 - y0));
+      const pad = Math.max(place.at ? Math.max(0.0002, (place.size ?? 0) / 180_000) : 0.0004, 0.4 * Math.max(x1 - x0, y1 - y0));
       return { bounds: [[x0 - pad, y0 - pad], [x1 + pad, y1 + pad]] as [Vec2, Vec2], seq: 7919 * (place.token + 1) };
     }
     const keep = focusLayer ? new Set([focusLayer]) : own;

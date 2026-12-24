@@ -109,6 +109,13 @@ export default function GdbNormalizeDialog({
     } satisfies NormalizeRequest);
   };
 
+  /** Stops the run at once: the worker is ended (GDAL is loaded again next time), nothing has been written anywhere. */
+  const stop = () => {
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setProgress(null);
+  };
+
   const after = result?.report;
   const afterErrors = after ? after.gdbs.reduce((t, g) => t + g.counts.errors, after.issues.filter((i) => i.level === 'error').length) : 0;
   const afterWarns = after ? after.gdbs.reduce((t, g) => t + g.counts.warnings, 0) : 0;
@@ -120,8 +127,8 @@ export default function GdbNormalizeDialog({
           <div className="flex-1">
             <h2 className="text-[16px] font-semibold text-zinc-900">Chuẩn hóa theo Thông tư 16</h2>
             <p className="mt-1 text-[12.5px] leading-relaxed text-zinc-500">
-              Sửa {rep.gdbs.map((g) => g.fileName).join(', ')} cho đúng Thông tư 16/2025/TT-BXD và tải về <b className="font-medium text-zinc-700">HoSoGIS.zip</b>. Topology
-              được sửa: cắt theo ranh, bỏ hình trùng, khoét chỗ chồng, nối đầu đường — số đối tượng có thể giảm. File gốc không bị thay đổi.
+              Sửa {rep.gdbs.map((g) => g.fileName).join(', ')} cho đúng Thông tư 16/2025/TT-BXD và tải về <b className="font-medium text-zinc-700">HoSoGIS.zip</b>. Nhãn sai,
+              trường trống và topology (hình trùng, chồng nhau, ra ngoài ranh, đầu đường hở) được sửa; chỗ không chắc được liệt kê để bạn xem. File gốc không bị thay đổi.
             </p>
           </div>
           {!running && (
@@ -307,6 +314,7 @@ export default function GdbNormalizeDialog({
         show={running}
         stage={progress?.stage ? `Chuẩn hóa TT16 · ${progress.stage}` : 'Đang chuẩn hóa theo Thông tư 16…'}
         percent={progress && progress.total > 1 ? (progress.done / progress.total) * 100 : null}
+        onCancel={stop}
       />
     </div>
   );

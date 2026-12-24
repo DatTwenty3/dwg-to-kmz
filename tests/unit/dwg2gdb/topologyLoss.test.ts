@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
-import { auditNote, auditTopology, fixTopology, topologyNotes, type TopologyClass } from '@/lib/dwg2gdb/topology';
+import { auditNote, auditTopology, manualText, fixTopology, topologyNotes, type TopologyClass } from '@/lib/dwg2gdb/topology';
 
 const box = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
 const area = (phanLoai: string, ...rings: number[][][]): GisFeature => ({ tenDoiTuong: null, phanLoai, ghiChu: null, geometry: { type: 'MultiPolygon', coordinates: [rings] } });
@@ -84,6 +84,11 @@ describe('what does not cover the ground', () => {
 });
 
 describe('what the portal lists though the fix leaves it', () => {
+  it('the two edges of a road are named as such', () => {
+    const [a] = auditTopology([{ cls: 'MangLuoiGiaoThongDuongBo_L', geom: 'L', features: [line('Tim đường', [0, 0], [100, 0]), line('Tim đường', [0.2, 1.4], [100.3, 1.4])] }], null);
+    expect(a.left).toMatchObject({ openEnds: 4, edges: 4 });
+    expect(manualText(a.left!)).toMatch(/hai mép đường/);
+  });
   it('open ends of short strokes are counted apart and named', () => {
     // Two parallel dashes of a pole symbol, 0,6 m apart: joining them would make a line that is not there.
     const strokes = Array.from({ length: 5 }, (_, i) => [line('Tim đường', [i * 50, 60], [i * 50 + 3, 60]), line('Tim đường', [i * 50, 60.6], [i * 50 + 3, 60.6])]).flat();

@@ -6,7 +6,7 @@ import { collectGdbs, readCatalog, runCheck, type GdbEntry } from '@/lib/gdb';
 import { carriedEntries, carryFiles } from '@/lib/gdb/carry';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
 import { areaLayers, executePlan, fixClassName, invalidAreas, invalidAreasNote, pascalName, planNormalization, schemaKey, type NormalizeSource } from '@/lib/gdb/normalize';
-import { tt16Wkt } from '@/lib/gdb/tt16Schema';
+import { domainCode, tt16Wkt } from '@/lib/gdb/tt16Schema';
 import { buildSchemaGpkg } from '@/lib/gdb/schemaGpkg';
 import { TT16_SCHEMA } from '@/lib/gdb/tt16Schema';
 import { auditGdbs, fixSourceTopology } from '@/lib/gdb/topologyCheck';
@@ -151,7 +151,10 @@ async function normalizeFixture(dir: string, tag: string, place?: string) {
   const diaDiem = place ?? placeFromReport(before, '86') ?? 'Xã thử nghiệm, tỉnh Vĩnh Long';
   const topo = fixSourceTopology(sources, { diaDiem });
   const topoMs = Date.now() - t1;
-  for (const s of sources) s.topology = topo.overrides.get(s.key);
+  for (const s of sources) {
+    s.topology = topo.overrides.get(s.key);
+    s.added = topo.added.get(s.key);
+  }
   for (const l of topo.layers) {
     const z = new JSZip();
     z.file(l.fileName, l.json);
@@ -294,6 +297,7 @@ describe('topology fixed by the normalisation', () => {
       paths.push(`${work}/in/${l.fileName}.zip`);
     }
     sources[0].topology = topo.overrides.get('s0');
+    sources[0].added = topo.added.get('s0');
     const plan = planNormalization(sources, { ...OPTS, createMissingDatabases: false });
     expect(plan.steps.filter((s) => /^t[0-9]+$/.test(s.source)).map((s) => s.label).sort()).toEqual(['QuyHoachGiaoThong / MangLuoiGiaoThongDuongBo_L', 'QuyHoachSuDungDat / ChucNangSuDungDat_A', 'ViTriRanhGioi / RanhGioiQuyHoach_A']);
     const SQL = await initSqlJs();
@@ -325,6 +329,11 @@ describe('topology fixed by the normalisation', () => {
     expect(ranh[0].diaDiem).toBe('Xã Ngũ Lạc, tỉnh Vĩnh Long');
     expect(ranh[0]).not.toHaveProperty('diaDiemQH');
     expect(Object.keys(land[0])).toContain('kyHieuOQH');
+    // Fields the uploaded tables do not have, derived from the data and written by GDAL.
+    expect(land.map((r) => r.chucNangSuDungDatMuc1)).toEqual([domainCode('QuyHoach', 'ChucNangSuDungDatM1', 'Đất ở'), domainCode('QuyHoach', 'ChucNangSuDungDatM1', 'Đất ở')]);
+    expect(land.every((r) => r.chucNangSuDungDatMuc1)).toBe(true);
+    expect(roads.map((r) => Math.round(Number(r.chieuDai)))).toEqual([400, 100, 50]);
+    expect(ranh[0].dienTichQH).toBeCloseTo(25, 1);
   }, 120_000);
 });
 

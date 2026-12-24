@@ -40,6 +40,8 @@ export interface Issue {
 export interface IssuePlace {
   ids: number[];
   at?: [number, number];
+  /** Metres across the place (open land), for the zoom. */
+  size?: number;
 }
 /** Places kept per issue (the text has the full count). */
 const MAX_PLACES = 200;
@@ -594,6 +596,14 @@ export function checkGdb(src: Pick<GdbSource, 'name' | 'dir'>, cat: GdbCatalog, 
   const { db, byName } = pickDatabase(src.name, cat);
   const names = TT16_DATABASES.map((d) => d.name + '.gdb').join(', ');
   let nameStatus: Status = 'ok';
+  // The name is believed, but the groups inside can tell of a file named after another database.
+  if (db && byName !== 'none') {
+    const have = new Set(cat.datasets.map((s) => s.toLowerCase()));
+    const score = (d: Tt16Database) => d.datasets.filter((s) => have.has(s.name.toLowerCase())).length;
+    const like = TT16_DATABASES.filter((d) => d !== db).sort((a, b) => score(b) - score(a))[0];
+    if (score(like) >= 4 && score(like) >= 3 * Math.max(1, score(db)))
+      issues.push({ level: 'error', text: `Nội dung giống ${like.name}.gdb (${score(like)}/${like.datasets.length} nhóm) — có thể đặt nhầm tên file` });
+  }
   if (byName === 'case') {
     nameStatus = 'warn';
     issues.push({ level: 'warn', text: `Tên "${src.name}" khác chữ hoa/thường hoặc đuôi — đúng là "${db!.name}.gdb"` });

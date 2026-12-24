@@ -7,6 +7,7 @@
 // fields of the template made for it (dienThe, capDienThe, loaiChatLieuTraiMat…), and the old label to ghiChu.
 import { domainCode, domainLabels } from '@/lib/gdb/tt16Schema';
 import type { CategoryStyle, ClassData, GisFeature } from './features';
+import { cadastralLandUse, compactName, landUseOf } from './suggest';
 import { appendixName, landUseOfAppendixName, symbolsOfSection, WIDER_SYMBOL } from './tt16Symbols';
 
 /** Every name the rules below write (the Mục 8 legend entries used). */
@@ -367,17 +368,50 @@ const ACCEPTED_LAND: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * "Đất ở (QH đợt đầu)" → the name and the planning stage. The offices that draw with the three stages of the legend
+ * write them behind every phanLoai (Nhị Long, Hàm Giang: all classes); the template keeps the stage in trangThaiQuyHoach
+ * and hosoquyhoach.gis.vn's legend has the names alone.
+ */
+export function splitStage(value: string): { label: string; stage: 'ht' | 'qh' | 'dd' | 'dh' | null } {
+  const m = /^([^]*\S)\s*[([]\s*([^()[\]]+?)\s*[)\]]\s*$/.exec(value.trim());
+  const t = m ? fold(m[2]) : '';
+  const stage = /^(hien trang|hien huu|ht)$/.test(t)
+    ? 'ht'
+    : /^(quy hoach|qh)$/.test(t)
+      ? 'qh'
+      : /^((quy hoach|qh) )?(giai doan )?(dot dau|ngan han)$/.test(t)
+        ? 'dd'
+        : /^((quy hoach|qh) )?(giai doan )?dai han$/.test(t)
+          ? 'dh'
+          : null;
+  return stage ? { label: m![1], stage } : { label: value.trim(), stage: null };
+}
+
+/** The land use a label says in other words than the legend ("ONT", "Đất ở nông thôn", "đất trồng lúa nước"), null when it does not start as one. */
+function landUseWords(label: string): string | null {
+  const c = compactName(label);
+  return cadastralLandUse(c) ?? (/^dat/.test(c) ? landUseOf(c) : null);
+}
+
+/**
  * phanLoai against the legend of Phụ lục I, as /kiem-tra reports it and Chuẩn hóa TT16 fixes it. `ok` = the class has
  * no rule or the value is a legend name (`to` then only for its template fields); otherwise `to` is the name to write (null = no name can be told from the
  * value: a land use the Mục has no symbol for, or no Mục known). `landSection` = the Mục of the land-use legend.
  */
 export function catalogCheck(cls: string, value: string, landSection: number | null): { ok: boolean; to: Renamed | null } {
-  const v = value.trim();
+  const { label: v, stage } = splitStage(value);
   if (!v) return { ok: true, to: null };
+  // The name alone, its stage off: right only when the value was already written so.
+  if (stage) {
+    const r = catalogCheck(cls, v, landSection);
+    return { ok: false, to: r.to ?? (r.ok ? { phanLoai: v } : null) };
+  }
   if (cls === 'ChucNangSuDungDat_A') {
     if (landUseOfAppendixName(v)) return { ok: true, to: null };
-    const name = landSection ? appendixName(landSection, v) : null;
-    if (!name && ACCEPTED_LAND.has(v)) return { ok: true, to: null };
+    const own = landSection ? appendixName(landSection, v) : null;
+    if (!own && ACCEPTED_LAND.has(v)) return { ok: true, to: null };
+    const words = own ? null : landUseWords(v);
+    const name = own ?? (words && ((landSection && appendixName(landSection, words)) || (ACCEPTED_LAND.has(words) || landUseOfAppendixName(words) ? words : null)));
     return { ok: false, to: name ? { phanLoai: name } : null };
   }
   const r = muc8Name(cls, v);
@@ -388,7 +422,7 @@ export function catalogCheck(cls: string, value: string, landSection: number | n
 
 /** The Mục whose land-use legend names most of these labels (Chuẩn hóa TT16 of a geodatabase: no drawing, no colours). */
 export function landSectionOf(labels: Iterable<string>): number | null {
-  const all = [...labels].map((l) => l.trim());
+  const all = [...labels].map((l) => splitStage(l).label);
   const votes = new Map<number, number>();
   // A label only drawn by a wider symbol (cây lâu năm in Mục 7) says nothing of the Mục, unless there is nothing else.
   for (const wider of [false, true]) {

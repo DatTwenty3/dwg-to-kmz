@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CadDocument, CadEntity, Vec2 } from '@/lib/cad/types';
 import { addTitleBlock, boundaryLineSample, isLeaderLine, isSheetFrameOnBoundaryLayer, CANONICAL_TITLE, cleanDocument, guessRole, landUseSymbol, pascalAscii, rowKey } from '@/lib/dwg2gdb';
+import type { CleanOverride } from '@/lib/dwg2gdb/cleanCad';
+import { looseRoadPieces } from '@/lib/dwg2gdb/looseRoads';
 
 describe('landUseSymbol', () => {
   it('a commune plan (Mục 7) takes the colour of its Mục and the layer name of the Mục that names it with that colour', () => {
@@ -208,6 +210,48 @@ describe('decisions (overrides)', () => {
     expect(r.doc.entities.filter((e) => e.layer === 'BV_Rg_lapquyhoach')).toHaveLength(1); // once: no second copy added for the boundary
     expect(r.doc.entities.some((e) => e.layer === 'BV_Rg_capcoso')).toBe(false);
     expect(r.doc.entities[0]).toMatchObject({ lineType: 'QH_Ranh giới lập quy hoạch', lineScale: 50 });
+  });
+});
+
+describe('looseRoadPieces', () => {
+  const pl = (layer: string, ...points: Vec2[]): CadEntity => ({ kind: 'polyline', layer, color: '#ffffff', points, closed: false });
+  const at = (entities: CadEntity[], inside: number[]) => looseRoadPieces([{ doc: { units: 'm', crs: null, layers: [], entities, bbox: [[0, 0], [1, 1]], warnings: [] }, inside: Uint8Array.from(inside) }], [-3000, -3000, 9000, 9000]);
+  const road = pl('HTKT_GT_Duongtinh', [0, 0], [5500, 0]);
+  it('keeps the arrow at the end of a road and a road passing beside the area, not a legend sample', () => {
+    const arrow = pl('D-QuocLo', [5600, -50], [5650, 0], [5600, 50]);
+    const sample = pl('HTKT_GT_Nongthon', [8000, 6000], [8200, 6000]);
+    const motorway = pl('HTKT_GT_Quyhoach', [0, 8000], [4000, 8000]);
+    expect([...at([road, arrow, sample, motorway], [1, 0, 0, 0])]).toEqual([sample]);
+  });
+  it('an arrow left on a map without roads goes; other layers are never touched', () => {
+    const arrow = pl('D-QuocLo', [5600, -50], [5650, 0], [5600, 50]);
+    expect([...at([arrow, pl('CAPNUOC', [8000, 0], [8010, 0])], [0, 0])]).toEqual([arrow]);
+  });
+});
+
+describe('decisions: size, width, one point per symbol; survey xref as base', () => {
+  const pl = (layer: string, width: number, ...points: Vec2[]): CadEntity => ({ kind: 'polyline', layer, color: '#ff0000', width, points, closed: false });
+  const run = (entities: CadEntity[], overrides: CleanOverride[], extra: object = {}, role: 'qh-dien' | 'qh-sdd' = 'qh-dien') =>
+    cleanDocument([{ id: 'a', name: 'QH07.dwg', doc: { units: 'm', crs: null, layers: [], entities, bbox: [[0, 0], [1, 1]], warnings: [] }, inside: new Uint8Array(entities.length).fill(1), role, ...extra }], new Map(), null, overrides);
+  it('small pieces of a layer become a symbol with one point each group, the long line of the same layer is left to the next rule', () => {
+    const r = run([pl('VE', 0, [0, 0], [20, 0]), pl('VE', 0, [20, 1], [0, 15]), pl('VE', 0, [500, 0], [520, 0]), pl('VE', 0, [0, 0], [9000, 0])], [
+      { layer: 'VE', action: 'keep', to: 'KYHIEU_Congtrinh_Trambienap', maxSize: 120, point: 'HTKT_CD_Trambienap', why: 'trạm' },
+      { layer: 'VE', action: 'drop', why: 'khung' },
+    ]);
+    expect(r.doc.entities.filter((e) => e.layer === 'KYHIEU_Congtrinh_Trambienap')).toHaveLength(3);
+    expect(r.doc.entities.filter((e) => e.kind === 'point' && e.layer === 'HTKT_CD_Trambienap')).toHaveLength(2);
+    expect(r.lines.find((l) => l.why === 'khung')).toMatchObject({ dropped: 1 });
+  });
+  it('the width tells the two edges of a road from its centre line', () => {
+    const r = run([pl('NT', 0, [0, 0], [900, 0]), pl('NT', 22, [0, 9], [900, 9])], [
+      { layer: 'NT', action: 'keep', to: 'HTKT_GT_Heduong', maxWidth: 0, why: 'mép' },
+      { layer: 'NT', action: 'keep', to: 'HTKT_GT_Timduong', minWidth: 4, why: 'tim' },
+    ]);
+    expect(r.doc.entities.map((e) => e.layer)).toEqual(['HTKT_GT_Heduong', 'HTKT_GT_Timduong']);
+  });
+  it('a survey xref under a planning map is its base, not planning data', () => {
+    const r = run([pl('CAU BE TONG', 0, [0, 0], [9, 0])], [{ layer: 'CAU BE TONG', action: 'keep', to: 'HTKT_GT_Cau', why: 'cầu' }], { asBase: true }, 'qh-sdd');
+    expect(r.doc.entities[0].layer).toBe('NEN_Hientrang_Caubetong');
   });
 });
 

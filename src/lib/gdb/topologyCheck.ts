@@ -10,13 +10,14 @@ import { catalogCheck, landSectionOf, OWN_LABELS, setValue } from '@/lib/dwg2gdb
 import { defaultTenDoiTuong, templateAttributes } from '@/lib/dwg2gdb/plan';
 import { ROAD_LAND_NOTE } from '@/lib/dwg2gdb/roadLand';
 import { repairVietnamese } from '@/lib/text/repair';
-import { auditNote, auditTopology, difference, fixTopology, planningArea, topologyNotes, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
+import { auditNote, auditTopology, coincidentAreas, difference, fixTopology, planningArea, topologyNotes, twinGroups, type TopologyAudit, type TopologyClass } from '@/lib/dwg2gdb/topology';
 import { readCatalog, type GdbCatalog, type GdbClass, type GdbSource } from './catalog';
 import type { ClassReport, Issue, Status, SubmissionReport } from './check';
 import type { GdbValue } from './filegdb';
 import { sameSr } from './normalize';
 import { PLACE_CLASS, PLACE_FIELD, PLACE_FIELD_OLD } from './planPlace';
-import { decodeShape, groupRings } from './shape';
+import { decodeShape, groupRings, ringArea } from './shape';
+import { schemaClass } from './tt16Schema';
 
 const text = (v: unknown) => (v == null || v === '' ? null : String(v));
 
@@ -64,9 +65,31 @@ function fixAttributes(meta: GdbClass, row: Record<string, GdbValue> | undefined
       filled = true;
     }
   }
+  // A number of the template kept as text ("2,75", "2.75m"): GDAL would read 2 and 0 from it.
+  const unread: string[] = [];
+  for (const f of schemaClass(db, meta.name)?.fields ?? []) {
+    if (f.type === 'string' || f.type === 'datetime') continue;
+    for (const name of [f.name, f.formerly]) {
+      const fd = name ? field(name) : undefined;
+      const v = fd?.type === 'string' ? String(out[fd.name] ?? '').trim() : '';
+      if (!fd || !v) continue;
+      const n = numberText(v);
+      if (n === null) unread.push(`${fd.name} "${v}"`);
+      if (n === out[fd.name]) continue;
+      out[fd.name] = n;
+      filled = true;
+    }
+  }
   if (!font && !renamed && !filled) return null;
   const p = kind ? out[kind.name] : null;
-  return { row: out, phanLoai: typeof p === 'string' && p.trim() ? p.trim() : null, font, renamed };
+  return { row: out, phanLoai: typeof p === 'string' && p.trim() ? p.trim() : null, font, renamed, unread };
+}
+
+/** "2,75", "+2.75 m" → "2.75"; null when it is not one number. */
+function numberText(v: string): string | null {
+  if (/^[+-]?\d+(\.\d+)?$/.test(v)) return v;
+  const m = /^([+-]?\d+(?:[.,]\d+)?)\s*m?$/i.exec(v);
+  return m ? String(Number(m[1].replace(',', '.'))) : null;
 }
 
 /** The boundary's empty diaDiem: the old field's value (diaDiemQH), else the place the user entered (null = nothing to fill). */
@@ -93,19 +116,41 @@ function labelOf(meta: GdbClass, row: Record<string, GdbValue> | undefined): str
 const areaDiffers = (declared: number, actual: number) => Math.abs(declared - actual) > Math.max(1, 0.005 * actual);
 const lineLen = (ls: number[][][]) => ls.reduce((t, l) => t + l.reduce((u, p, k) => (k ? u + Math.hypot(p[0] - l[k - 1][0], p[1] - l[k - 1][1]) : 0), 0), 0);
 
-function classFeatures(cls: GdbClass, keepRow: boolean): TopologyClass | null {
+/** Features of a class the reader could not take over as they are (told in the notes, never silently). */
+interface ReadLoss {
+  /** No geometry in the table. */
+  empty: number;
+  /** The shape could not be read. */
+  bad: number;
+  /** Curves drawn as chords, or an area more than 0,5 % off the Shape_Area ArcGIS wrote. */
+  off: number;
+}
+
+function classFeatures(cls: GdbClass, keepRow: boolean, loss?: ReadLoss): TopologyClass | null {
   const gField = cls.fields.find((f) => f.type === 'geometry');
   if (cls.error || !cls.geom || !gField?.geom || !cls.features) return null;
   const features: RowFeature[] = [];
+  const shapeArea = cls.fields.find((f) => /^shape_area$/i.test(f.name))?.name;
   for (const { row, shape } of cls.features()) {
-    if (!shape) continue;
+    if (!shape) {
+      if (loss) loss.empty++;
+      continue;
+    }
     let s;
     try {
       s = decodeShape(shape, gField.geom);
     } catch {
+      if (loss) loss.bad++;
       continue;
     }
-    if (!s) continue;
+    if (!s) {
+      if (loss) loss.empty++;
+      continue;
+    }
+    if (loss && s.type !== 'point') {
+      const written = shapeArea && s.type === 'polygon' ? Number(row[shapeArea]) : 0;
+      if (s.curved || (written > 0 && areaDiffers(written, Math.abs(s.parts.reduce((t, r) => t + ringArea(r), 0))))) loss.off++;
+    }
     const geometry: GisFeature['geometry'] | null =
       s.type === 'point'
         ? s.points.length
@@ -296,6 +341,42 @@ function shapeKey(g: GisFeature['geometry']): string {
 }
 const sameShape = (a: GisFeature['geometry'], b: GisFeature['geometry']) => a === b || JSON.stringify(a) === JSON.stringify(b) || shapeKey(a) === shapeKey(b);
 
+/** Two land uses of one class covering the same regions: the user says which stays, once for the two kinds. */
+export interface TwinConflict {
+  /** twinKey. */
+  key: string;
+  db: string;
+  cls: string;
+  /** The two phanLoai, the one the fixed rule keeps first. */
+  kinds: [string, string];
+  /** Places (a parcel written twice counts once). */
+  regions: number;
+  m2: number;
+}
+export const twinKey = (db: string, cls: string, a: string, b: string) => JSON.stringify([db, cls.toLowerCase(), ...[a, b].sort()]);
+
+/** The conflicts of the uploaded geodatabases, with the phanLoai the normalisation writes (Phụ lục I names). */
+export async function findTwinConflicts(gdbs: { db: string; catalog: GdbCatalog }[]): Promise<TwinConflict[]> {
+  const read = gdbs.map(({ db, catalog }) => ({
+    db,
+    classes: catalog.classes.filter((c) => c.geom === 'A').flatMap((c) => {
+      const tc = classFeatures(c, true);
+      return tc ? [{ meta: c, tc }] : [];
+    }),
+  }));
+  const landSection = landSectionOf(
+    read.flatMap((r) => r.classes.filter((c) => c.meta.name === 'ChucNangSuDungDat_A').flatMap((c) => c.tc.features.map((f) => labelOf(c.meta, (f as RowFeature).row)))),
+  );
+  const out: TwinConflict[] = [];
+  for (const r of read)
+    for (const c of r.classes) {
+      for (const f of c.tc.features as RowFeature[]) f.phanLoai = fixAttributes(c.meta, f.row, r.db, landSection)?.phanLoai ?? f.phanLoai;
+      for (const g of twinGroups(coincidentAreas(c.tc.features).map((t) => ({ ...t, cls: c.meta.name }))))
+        out.push({ key: twinKey(r.db, g.cls, g.keep, g.drop), db: r.db, cls: g.cls, kinds: [g.keep, g.drop], regions: g.regions, m2: g.m2 });
+    }
+  return out.sort((a, b) => b.m2 - a.m2);
+}
+
 /**
  * The topology of the uploaded geodatabases fixed with the export's rules (`fixTopology`), the planning boundary of
  * QuyHoach bounding them all. Classes on another projection than the boundary are left as they are (they are
@@ -303,10 +384,15 @@ const sameShape = (a: GisFeature['geometry'], b: GisFeature['geometry']) => a ==
  */
 export function fixSourceTopology(
   sources: { key: string; name: string; database: string | null; catalog: GdbCatalog }[],
-  o: { diaDiem?: string | null } = {},
+  o: { diaDiem?: string | null; /** Which land use stays where two cover one region (twinKey → phanLoai). */ keep?: Record<string, string> } = {},
 ): SourceTopologyFix {
   const read = sources.map((s) => {
-    const classes = s.catalog.classes.map((c) => ({ meta: c, tc: classFeatures(c, true) })).filter((x): x is { meta: GdbClass; tc: TopologyClass } => !!x.tc);
+    const classes = s.catalog.classes
+      .map((c) => {
+        const loss: ReadLoss = { empty: 0, bad: 0, off: 0 };
+        return { meta: c, tc: classFeatures(c, true, loss), loss };
+      })
+      .filter((x): x is { meta: GdbClass; tc: TopologyClass; loss: ReadLoss } => !!x.tc);
     return { src: s, db: s.database ?? s.name.replace(/\.gdb$/i, ''), classes };
   });
   const ranh = boundaryOf(read.map((r) => ({ db: r.db, classes: r.classes.map((c) => c.tc) })));
@@ -319,6 +405,7 @@ export function fixSourceTopology(
   let renamed = 0;
   let repaired = 0;
   let located = 0;
+  let unread: string[] = [];
   // The Mục of the land-use legend the uploaded land classes speak (no drawing colours here): a vote over their labels.
   const landSection = landSectionOf(
     read.flatMap((r) => r.classes.filter((c) => c.meta.name === 'ChucNangSuDungDat_A').flatMap((c) => c.tc.features.map((f) => labelOf(c.meta, (f as RowFeature).row)))),
@@ -345,6 +432,7 @@ export function fixSourceTopology(
         touched.add(f.row);
         if (fix.font) repaired++;
         if (fix.renamed) renamed++;
+        unread.push(...fix.unread.map((t) => `${c.meta.name}.${t}`));
       }
     }
     // Another plan's boundary altogether (the wrong commune's geodatabase): clipping to QuyHoach's would empty it.
@@ -361,6 +449,7 @@ export function fixSourceTopology(
       usable.map((c) => c.tc),
       null,
       foreign ? own : ranh,
+      (cls, a, b) => o.keep?.[twinKey(r.db, cls, a, b)] ?? null,
     );
     for (const c of usable) {
       const was = before.get(c.tc)!;
@@ -380,6 +469,10 @@ export function fixSourceTopology(
       const unnamed = (f: RowFeature) => !!nameField && !!f.row && !String(f.row[nameField] ?? '').trim();
       const changed = was.length !== now.length || now.some((f, k) => !sameShape(f.geometry, was[k]?.geometry) || unnamed(f) || touched.has(f.row));
       if (!changed) continue;
+      // The class is written from what was read here, not copied from the table.
+      if (c.loss.empty) notes.push(`${r.db}: ${c.meta.name} — bỏ ${c.loss.empty} dòng không có hình học`);
+      if (c.loss.bad) notes.push(`${r.db}: ${c.meta.name} — ${c.loss.bad} đối tượng không đọc được hình học nên không có trong bản chuẩn hóa, lấy lại từ file gốc`);
+      if (c.loss.off) notes.push(`${r.db}: ${c.meta.name} — ${c.loss.off} đối tượng có đường cong đọc chưa đúng hình, đối chiếu lại với file gốc`);
       const keep = c.meta.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !/^shape_(length|area)$/i.test(f.name));
       // A feature split by the fix (separate polygons, a road cut at a crossing) keeps its OBJECTID on its first piece;
       // the other pieces get new ones after the class's last.
@@ -419,10 +512,14 @@ export function fixSourceTopology(
       layers.push({ source: r.src.key, cls: c.meta.name, fileName, json: JSON.stringify({ type: 'FeatureCollection', name: c.meta.name, features }), features: features.length });
       overrides.get(r.src.key)!.set(c.meta.name.toLowerCase(), fileName.replace(/\.geojson$/, ''));
     }
-    for (const n of topologyNotes(stats)) notes.push(`${r.db}: ${n}`);
+    const idNames = [...new Set(usable.flatMap((c) => c.meta.fields.filter((f) => f.type === 'objectid').map((f) => f.name)))];
+    const idOf = (f: GisFeature) => idNames.map((n) => (f as RowFeature).row?.[n]).find((v) => v != null);
+    for (const n of topologyNotes(stats, idOf)) notes.push(`${r.db}: ${n}`);
     if (named) notes.push(`${r.db}: điền tenDoiTuong cho ${named} đối tượng chưa có tên (theo phanLoai / tên lớp)`);
     if (renamed) notes.push(`${r.db}: đổi phanLoai của ${renamed} đối tượng sang tên ký hiệu Phụ lục I (nhãn cũ chuyển sang ghiChu)`);
     if (repaired) notes.push(`${r.db}: sửa lỗi bảng mã font (TCVN3/VNI) ở ${repaired} đối tượng`);
+    if (unread.length) notes.push(`${r.db}: ${unread.length} giá trị chữ ở trường số không đọc được thành số, để trống (vd. ${unread.slice(0, 3).join('; ')})`);
+    unread = [];
     named = 0;
     renamed = 0;
     if (located) notes.push(`${r.db}: điền diaDiem (địa điểm quy hoạch) cho ${located} ranh quy hoạch`);

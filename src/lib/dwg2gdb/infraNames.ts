@@ -286,6 +286,7 @@ export function muc8Name(cls: string, label: string, attrs: Record<string, strin
     case 'TenDonViHanhChinh_P':
       return placeName(label, String(attrs.tenDoiTuong ?? ''));
     case 'CongTrinhCBKT_P':
+      if (/mieng xa|cua xa/.test(t)) return { phanLoai: 'Miệng xả', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Miệng xả' } } };
       if (!/ho ga|gieng thu/.test(t)) return null;
       return { phanLoai: 'Giếng thu', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Giếng thu' } } };
     default:

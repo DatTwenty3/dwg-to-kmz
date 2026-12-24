@@ -4,6 +4,7 @@
 // again. Nothing leaves the browser.
 import { collectGdbs, gdbEntriesFromZip, readCatalog, runCheck, type GdbCatalog, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
 import { executePlan, planNormalization, type NormalizeOptions, type NormalizeSource } from '@/lib/gdb/normalize';
+import type { UnreadableClass } from '@/lib/gdb/unreadable';
 import { carriedEntries, carryFiles } from '@/lib/gdb/carry';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
 import { fixSourceTopology } from '@/lib/gdb/topologyCheck';
@@ -16,12 +17,14 @@ export type NormalizeRequest = {
   options: NormalizeOptions;
   /** Geodatabase folder (report `dir`) → TT16 database found by the check. */
   databases: Record<string, string | null>;
+  /** Which land use stays where two cover one region (twinKey → phanLoai). */
+  keep: Record<string, string>;
   /** Province code for the check of the result. */
   provinceCode: string | null;
 };
 export type NormalizeResponse =
   | { type: 'progress'; stage: string; done: number; total: number }
-  | { type: 'done'; zip: Blob; fileName: string; notes: string[]; report: SubmissionReport; outputs: string[]; ms: number }
+  | { type: 'done'; zip: Blob; fileName: string; notes: string[]; /** Classes of the upload that are not in the result. */ unreadable: UnreadableClass[]; report: SubmissionReport; outputs: string[]; ms: number }
   | { type: 'error'; message: string };
 
 const post = (m: NormalizeResponse) => self.postMessage(m);
@@ -48,7 +51,7 @@ async function normalize(req: NormalizeRequest) {
   }
   // Topology fixed with the export's rules before writing: the classes whose shapes change are read from GeoJSON.
   post({ type: 'progress', stage: 'Rà soát và sửa topology', done: 0, total: 1 });
-  const topo = fixSourceTopology(sources, { diaDiem: req.options.diaDiem });
+  const topo = fixSourceTopology(sources, { diaDiem: req.options.diaDiem, keep: req.keep });
   for (const s of sources) s.topology = topo.overrides.get(s.key);
   const topoFiles = await Promise.all(topo.layers.map((l) => geojsonZipFile(l.fileName, l.json)));
   const plan = planNormalization(sources, req.options);
@@ -89,7 +92,7 @@ async function normalize(req: NormalizeRequest) {
   const zip = await zipEntries(all);
   post({ type: 'progress', stage: 'Kiểm tra lại bản chuẩn hóa', done: 0, total: 1 });
   const report = await runCheck(all, undefined, { provinceCode: req.provinceCode });
-  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...carried.notes, ...plan.notes, ...topo.notes, ...geometryNotes], report, outputs: plan.outputs, ms: performance.now() - t0 });
+  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...carried.notes, ...plan.notes, ...topo.notes, ...geometryNotes], unreadable: plan.unreadable, report, outputs: plan.outputs, ms: performance.now() - t0 });
 }
 
 self.onmessage = (ev: MessageEvent<NormalizeRequest>) => {

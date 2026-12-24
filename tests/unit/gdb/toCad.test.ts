@@ -83,6 +83,64 @@ describe('decodeShape', () => {
     }
   });
 
+  /** One part with curve segments: general polyline (50) / polygon (51), flag 0x20000000. */
+  const curvedBlob = (kind: 50 | 51, pts: number[][], curves: number[][], tail: number[] = []) => {
+    const bytes = [...vu(kind + 0x20000000), ...vu(pts.length), ...vu(1), ...vu(curves.length), 0, 0, 0, 0];
+    let [px, py] = [0, 0];
+    for (const [x, y] of pts) {
+      const [ex, ey] = [enc(x, G.xOrigin), enc(y, G.yOrigin)];
+      bytes.push(...vs(ex - px), ...vs(ey - py));
+      [px, py] = [ex, ey];
+    }
+    for (const [at, type, ...v] of curves) {
+      bytes.push(...vu(at), ...vu(type));
+      const doubles = type === 4 ? v : v.slice(0, -1);
+      bytes.push(...new Uint8Array(new Float64Array(doubles).buffer));
+      if (type !== 4) bytes.push(...new Uint8Array(new Uint32Array([v[v.length - 1]]).buffer));
+    }
+    return new Uint8Array([...bytes, ...tail]);
+  };
+  const [cx, cy] = [580000, 1107000];
+  const parts = (b: Uint8Array) => {
+    const s = decodeShape(b, G)!;
+    if (s.type === 'point') throw new Error('point');
+    return s;
+  };
+
+  it('a round pond drawn with two arcs keeps its shape and area', () => {
+    // Clockwise (outer ring), centre given: bits without 0x8.
+    const s = parts(curvedBlob(51, [[cx - 50, cy], [cx + 50, cy], [cx - 50, cy]], [[0, 1, cx, cy, 0], [1, 1, cx, cy, 0]]));
+    expect(s.curved).toBeUndefined();
+    const ring = s.parts[0];
+    expect(Math.abs(ringArea(ring) + Math.PI * 2500)).toBeLessThan(0.5);
+    for (const [x, y] of ring) expect(Math.abs(Math.hypot(x - cx, y - cy) - 50)).toBeLessThan(0.02);
+    // Neighbours share the arc: the same vertices from the other end.
+    const back = parts(curvedBlob(50, [[cx + 50, cy], [cx - 50, cy]], [[0, 1, cx, cy, 0x8]])).parts[0];
+    const half = ring.slice(0, back.length).reverse();
+    back.forEach((p, k) => expect(Math.hypot(p[0] - half[k][0], p[1] - half[k][1])).toBeLessThan(1e-6));
+  });
+
+  it('a 0,503 m² circle does not shrink under the 0,5 m² of a "mảnh vụn"; a whole turn in one arc is a circle', () => {
+    const s = parts(curvedBlob(51, [[cx + 0.4, cy], [cx + 0.4, cy]], [[0, 1, cx, cy, 0]]));
+    expect(-ringArea(s.parts[0])).toBeCloseTo(Math.PI * 0.16, 3);
+  });
+
+  it('an arc given by a point on it, a Bézier and an elliptic arc', () => {
+    const arc = parts(curvedBlob(50, [[cx, cy], [cx + 100, cy]], [[0, 1, cx + 50, cy + 50, 0x80]])).parts[0];
+    expect(Math.max(...arc.map((p) => p[1]))).toBeCloseTo(cy + 50, 1);
+    expect(Math.min(...arc.map((p) => p[1]))).toBeCloseTo(cy, 3);
+    const bez = parts(curvedBlob(50, [[cx, cy], [cx + 100, cy]], [[0, 4, cx, cy + 40, cx + 100, cy + 40]])).parts[0];
+    expect(Math.max(...bez.map((p) => p[1]))).toBeCloseTo(cy + 30, 1);
+    const ell = parts(curvedBlob(50, [[cx + 100, cy], [cx - 100, cy]], [[0, 5, cx, cy, 0, 100, 0.5, 0x800]])).parts[0];
+    expect(Math.max(...ell.map((p) => p[1]))).toBeCloseTo(cy + 50, 1);
+  });
+
+  it('curves that cannot be read are said so, drawn as chords', () => {
+    const s = parts(curvedBlob(50, [[cx, cy], [cx + 100, cy]], [[0, 1, cx + 50, cy, 0]], [1, 2, 3]));
+    expect(s.curved).toBe(true);
+    expect(s.parts[0]).toHaveLength(2);
+  });
+
   it('groups clockwise outer rings with their counter-clockwise holes', () => {
     const outer: [number, number][] = [
       [0, 0],

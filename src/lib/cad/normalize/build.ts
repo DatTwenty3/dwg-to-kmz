@@ -3,7 +3,7 @@
 import type { CadDocument, CadEntity, CadLayer, HAlign, HatchDef, LineTypeDef, TableCell, TextEntity, VAlign, Vec2 } from '../types';
 import { ACI_BYBLOCK, ACI_BYLAYER, DEFAULT_COLOR, aciToHex, rgbToHex } from './aci';
 import { robustBBox } from './bbox';
-import { loopToRing, nestRings } from './hatch';
+import { loopToRings, nestRings } from './hatch';
 import {
   IDENTITY,
   type Mat2D,
@@ -274,7 +274,12 @@ class Builder {
         // area it hatches. They are not land — kept, each becomes a rectangle "parcel" (and a hole in the real one).
         const kept = e.loops.filter((l) => ((l.flag ?? 0) & TEXT_BOX_LOOP) === 0);
         for (let i = kept.length; i < e.loops.length; i++) out.push({ ...base, kind: 'note', key: 'text-box-loop' });
-        const rings = kept.map(loopToRing).filter((r) => r.length >= 3);
+        const rings: Vec2[][] = [];
+        for (const loop of kept) {
+          const r = loopToRings(loop);
+          for (const ring of r.rings) if (ring.length >= 3) rings.push(ring);
+          for (let i = 0; i < r.open; i++) out.push({ ...base, kind: 'note', key: 'open-hatch-piece' });
+        }
         if (rings.length === 0) return;
         if (e.solid) {
           for (const poly of nestRings(rings)) emit({ ...base, kind: 'polygon', rings: poly, fillOpacity: SOLID_FILL_OPACITY });
@@ -524,6 +529,7 @@ export function buildDocument(src: SrcDocument, opts: BuildOptions = {}): CadDoc
   }
   for (const [key, n] of [...notes.entries()].sort((a, b) => b[1] - a[1])) {
     if (key === 'text-box-loop') warnings.push(`Bỏ ${n} đường biên khung chữ (text box) trong hatch — AutoCAD tạo khi tô vùng có chữ, không phải thửa đất.`);
+    else if (key === 'open-hatch-piece') warnings.push(`Bỏ ${n} đoạn biên hatch hở, không khép được thành vùng.`);
     else if (key === 'pattern-hatch') warnings.push(`${n} hatch dạng mẫu (pattern) được tô màu nhạt theo màu của hatch, chưa vẽ đường mẫu chi tiết.`);
     else if (key === 'missing-block') warnings.push(`Bỏ qua ${n} INSERT tham chiếu block không tồn tại.`);
     else if (key === 'table-lost') warnings.push(`Bỏ qua ${n} bảng (ACAD_TABLE) không đọc được ô và không có block đồ họa.`);

@@ -144,6 +144,16 @@ describe('checkGdb (synthetic catalog)', () => {
     expect(m.issues.some((i) => /trường dư/i.test(i.text))).toBe(true);
   });
 
+  it('doCao is the older name of caoDo: one warning, neither missing nor "trường dư"', () => {
+    const fields = [...goodFields, { name: 'doCao', alias: '', type: 'float64' as const, length: 0, nullable: true }];
+    const r = checkGdb({ name: 'NenDiaHinh.gdb', dir: 'NenDiaHinh.gdb' }, { classes: [cls('DiemDoCao_P', 'NenDiaHinh', 'esriGeometryPoint', [], fields)], datasets: ['NenDiaHinh'], tables: [] });
+    const c = r.datasets.flatMap((d) => d.classes).concat(r.rootClasses).find((x) => (x.actualName ?? x.name) === 'DiemDoCao_P')!;
+    expect(c.extraFields).toEqual([]);
+    const texts = c.issues.map((i) => `${i.text} ${i.example ?? ''}`).join(' | ');
+    expect(texts).toMatch(/Trường "doCao" là tên cũ — đúng là "caoDo"/);
+    expect(texts).not.toMatch(/Thiếu \d+ trường[^|]*caoDo/);
+  });
+
   it('flags a wrong file name and guesses the database from its datasets', () => {
     const r = checkGdb({ name: 'QH_2050.gdb', dir: 'QH_2050.gdb' }, { datasets: ['QuyHoachGiaoThong', 'QuyHoachCapNuoc'], classes: [], tables: [] });
     expect(r.nameStatus).toBe('error');

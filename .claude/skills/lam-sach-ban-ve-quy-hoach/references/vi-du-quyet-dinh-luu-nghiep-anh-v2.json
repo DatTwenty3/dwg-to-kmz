@@ -1,0 +1,180 @@
+{
+ "overrides": [
+  {
+   "drawing": "QH06",
+   "layer": "DAT_XD_Cayxanhcachly",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "DAT_KXD_Cayxanhtheducthethao",
+   "color": "#3f7f00",
+   "look": true,
+   "why": "cây xanh cách ly theo tên layer; màu 126 trùng ký hiệu \"Đất làm muối\" nhưng xã không có đất muối"
+  },
+  {
+   "drawing": "Xr_Nen Hien Trang",
+   "layer": "NTM-CX TDTT",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "why": "một đường viền lẻ trong xref nền giải thửa — không phải bản đồ hiện trạng (hiện trạng lấy từ QH02, QH03)"
+  },
+  {
+   "drawing": "QH08",
+   "layer": "tram bien ap",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "point": "HTKT_CD_Trambienap",
+   "why": "ký hiệu trạm biến áp 22/0,4 kV (theo chú giải QH08)"
+  },
+  {
+   "drawing": "QH08",
+   "layer": "DAT_XD_Congcong",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "ifColor": "#ff0000",
+   "point": "HTKT_CD_Trambienap",
+   "why": "tam giác tô đỏ của ký hiệu trạm biến áp (vẽ nhầm lên layer đất công cộng)"
+  },
+  {
+   "drawing": "QH08",
+   "layer": "tt",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_CD_Duongday22kV",
+   "why": "tuyến điện nổi 22 kV quy hoạch (chú giải QH08)"
+  },
+  {
+   "drawing": "QH09",
+   "layer": "QH-TT",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "ifColor": "#00cc99",
+   "point": "HTKT_TTLL_Buudien",
+   "gap": 10,
+   "why": "ký hiệu tổng đài bưu điện vẽ trên layer cáp"
+  },
+  {
+   "drawing": "QH10",
+   "layer": "CAPNUOC",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Nhamaynuoc",
+   "maxSize": 35,
+   "ifColor": "#0000ff",
+   "point": "HTKT_CN_Nhamaynuoc",
+   "why": "ký hiệu nhà máy nước"
+  },
+  {
+   "drawing": "QH10",
+   "layer": "text",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Nutong",
+   "maxSize": 5,
+   "look": true,
+   "why": "chấm tròn 2,4 m tại chỗ các ống gặp nhau (nút ống)"
+  },
+  {
+   "drawing": "QH11",
+   "layer": "THOAT NUOC MUA",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Miengxa",
+   "maxSize": 15,
+   "point": "HTKT_TN_Miengxa_Nuocmua",
+   "gap": 0.3,
+   "why": "ký hiệu miệng xả (cạnh chữ \"MIỆNG XẢ D…\")"
+  },
+  {
+   "layer": "-0-gt-cau",
+   "action": "keep",
+   "to": "HTKT_GT_Cau",
+   "why": "cầu Đại Ngãi (hai nét song song)"
+  },
+  {
+   "layer": "60",
+   "action": "drop",
+   "why": "ký hiệu lẻ dưới 1 m (DGN)"
+  },
+  {
+   "layer": "Level 40",
+   "kind": "polyline",
+   "action": "drop",
+   "why": "nét lẻ 1 m"
+  },
+  {
+   "layer": "Level 35",
+   "action": "drop",
+   "why": "đoạn nét ngắn rời rạc (DGN level), không thuộc nội dung quy hoạch"
+  },
+  {
+   "drawing": "QH06",
+   "layer": "NTM-CX TDTT",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "DAT_KXD_Cayxanhtheducthethao",
+   "color": "#3f7f00",
+   "look": true,
+   "why": "cây xanh, thể dục thể thao theo tên layer (một số vùng tô nhầm màu đất lúa)"
+  },
+  {
+   "layer": "BV_Rg_Lapquyhoach",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_lapquyhoach",
+   "color": "#ff0000",
+   "why": "ranh lập quy hoạch — giữ nguyên nét gốc (rộng 5 m, kiểu nét chấm tròn)"
+  },
+  {
+   "layer": "/^HT_Nuoc THAI_Ho ga$/i",
+   "kind": "text",
+   "action": "keep",
+   "to": "HTKT_TN_Ghichu",
+   "why": "nhãn cống \"L.…D…-i=…\" (chiều dài, đường kính, độ dốc)"
+  },
+  {
+   "layer": "/^HT_Nuoc THAI_Ho ga$/i",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Huongthoatnuoc",
+   "look": true,
+   "why": "gạch chân + mũi tên hướng chảy của nhãn cống (mỗi nhãn 1 nét, 1 mũi tên) — không phải hố ga nước thải dù tên layer ghi vậy"
+  },
+  {
+   "layer": "/^HT_Nuoc mua_Ho ga$/i",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Hoga",
+   "point": "HTKT_TN_Hoga_Nuocmua",
+   "gap": 0.3,
+   "why": "ký hiệu hố ga (ô vuông + hai nửa tô) — mỗi ký hiệu một điểm, không đếm đôi theo hai nửa"
+  },
+  {
+   "layer": "/truc chinh noi dong/i",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Duongtrucchinhnoidong",
+   "why": "đường trục chính nội đồng"
+  },
+  {
+   "layer": "DUONG_DIEN",
+   "action": "keep",
+   "to": "NEN_Diahinh_Cotdien",
+   "why": "ký hiệu cột điện khảo sát (vài mét, rời nhau) — nền đo đạc, không phải tuyến điện"
+  },
+  {
+   "layer": "SONG_HO",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "mép sông, kênh — nền đo đạc"
+  },
+  {
+   "layer": "TEN KENH_RACH_SONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Kenh_Rach",
+   "why": "tim kênh, rạch (nét đứt)"
+  },
+  {
+   "layer": "Level 10",
+   "action": "drop",
+   "why": "đoạn nét lẻ (DGN level)"
+  }
+ ]
+}

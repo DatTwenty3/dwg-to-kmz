@@ -11,12 +11,13 @@
 //   - every required feature dataset AND every template class is created (empty when there is no data);
 //   - maThongTinQH / maHoSoQH are entered once for the whole submission; maDoiTuong = <maHoSoQH>-<class>-<OBJECTID>;
 //   - the coordinate system is the one of the data (its KTT), named like the template ("VN-2000_TM-3_105-30").
+import type { UnreadableClass } from './unreadable';
 import type { GdbCatalog, GdbClass } from './catalog';
 import { parseSr } from './check';
 import { PLACE_CLASS, PLACE_FIELD } from './planPlace';
 import { schemaTable } from './schemaGpkg';
 import { CLASS_NAME_RE, DATASET_NAME_RE, parseMaThongTin, TT16_DATABASES, TT16_FIELDS, type GeomCode, type Tt16Database } from './tt16';
-import { TT16_SCHEMA, TT16_XY, tt16Wkt, type Tt16SchemaClass } from './tt16Schema';
+import { TT16_SCHEMA, TT16_XY, tt16Wkt, type Tt16SchemaClass, type Tt16SchemaField } from './tt16Schema';
 
 const SYSTEM_FIELDS = new Set(['objectid', 'shape', 'shape_length', 'shape_area', 'globalid', 'fid', 'oid']);
 
@@ -64,6 +65,8 @@ export interface NormalizePlan {
   notes: string[];
   /** Template geodatabases whose schema GeoPackage (buildSchemaGpkg) the runner opens as `schemaKey(db)`. */
   schemas: string[];
+  /** Classes left out because their table could not be read: never replaced by an empty class of the same name. */
+  unreadable: UnreadableClass[];
   /** NormalizeSource.key → its output geodatabase. */
   outputOf?: Record<string, string>;
 }
@@ -146,14 +149,35 @@ function defaultValue(db: string, field: string, geom: GeomCode): string | null 
   return null;
 }
 
+/** Number of rows with a value in each of the fields. */
+function filledCounts(cls: GdbClass, names: string[]): Map<string, number> {
+  const out = new Map(names.map((n) => [n, 0]));
+  if (names.length && cls.rowCount)
+    for (const row of cls.rows())
+      for (const n of names) {
+        const v = row[n];
+        if (v !== null && v !== undefined && String(v).trim() !== '') out.set(n, out.get(n)! + 1);
+      }
+  return out;
+}
+
+/** The source field of a template field: its own name, or the older name when that is the one holding the data. */
+function sourceField(f: Tt16SchemaField, cls: GdbClass): GdbClass['fields'][number] | undefined {
+  const named = (n: string | undefined) => (n ? cls.fields.find((x) => x.name.toLowerCase() === n.toLowerCase()) : undefined);
+  const own = named(f.name);
+  const old = named(f.formerly);
+  if (!own || !old) return own ?? old;
+  const n = filledCounts(cls, [own.name, old.name]);
+  return !n.get(own.name) && n.get(old.name) ? old : own;
+}
+
 /** SELECT list mapping a source class onto the fields of its template class (matched case-insensitively). */
 function templateSelect(spec: Tt16SchemaClass, cls: GdbClass, db: string, o: NormalizeOptions): string {
-  const byLower = new Map(cls.fields.map((f) => [f.name.toLowerCase(), f]));
   const fixed = codeValues(db, spec.name, o);
   const entered: Record<string, string> = spec.name === PLACE_CLASS && o.diaDiem?.trim() ? { [PLACE_FIELD]: lit(o.diaDiem.trim()) } : {};
   const cols: string[] = [];
   for (const f of spec.fields) {
-    const src = byLower.get(f.name.toLowerCase()) ?? (f.formerly ? byLower.get(f.formerly.toLowerCase()) : undefined);
+    const src = sourceField(f, cls);
     // dienTich of an area is always its shape's area (hosoquyhoach.gis.vn reports a written area that differs as an
     // error; a source value is often the drawing's before the topology fix, or wrong).
     const measured = f.name === 'dienTich' && spec.geom === 'A' ? 'OGR_GEOM_AREA' : null;
@@ -282,8 +306,13 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   };
   const allWkt = outputWkt(sources.flatMap((s) => s.catalog.classes));
   const reproject = (cls: GdbClass, wkt: string | null) => (wkt && cls.wkt && !sameSr(cls.wkt, wkt) ? ['-s_srs', cls.wkt, '-t_srs', wkt] : []);
-  const extraFieldCount = (cls: GdbClass, keep: Set<string>) =>
-    cls.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !SYSTEM_FIELDS.has(f.name.toLowerCase()) && !keep.has(f.name.toLowerCase())).length;
+  /** Fields dropped as "trường dư"; the ones holding data are named in the notes. */
+  const lost: string[] = [];
+  const dropFields = (out: string, cls: GdbClass, keep: Set<string>) => {
+    const extra = cls.fields.filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !SYSTEM_FIELDS.has(f.name.toLowerCase()) && !keep.has(f.name.toLowerCase())).map((f) => f.name);
+    for (const [f, n] of filledCounts(cls, extra)) if (n) lost.push(`${out}/${cls.name}.${f} (${n.toLocaleString('vi-VN')} giá trị)`);
+    return extra.length;
+  };
   const six = new Set(TT16_FIELDS.map((f) => f.name.toLowerCase()));
 
   let created = 0;
@@ -291,10 +320,21 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   let droppedFields = 0;
   let moved = 0;
 
+  const unreadable: UnreadableClass[] = [];
+  /** The classes of a source whose table cannot be read (lower-case names), listed for the user; its plain tables noted. */
+  const leaveOut = (out: string, src: NormalizeSource | null): Set<string> => {
+    const bad = (src?.catalog.classes ?? []).filter((c) => c.error);
+    for (const c of bad) unreadable.push({ db: out, cls: c.name, rows: c.errorRows ?? null, reason: c.error! });
+    const tables = src?.catalog.tables ?? [];
+    if (tables.length)
+      notes.push(`${out}: ${tables.length} bảng không có hình học (bảng dữ liệu, tệp đính kèm) không được chép sang: ${tables.slice(0, 8).map((t) => t.name).join(', ')}${tables.length > 8 ? '…' : ''} — lấy lại từ file gốc nếu cần`);
+    return new Set(bad.map((c) => c.name.toLowerCase()));
+  };
+
   /** A class outside the template: kept with the 6 required fields (TT16 allows new classes named by the rule). */
   const copyExtra = (out: string, src: NormalizeSource, cls: GdbClass, dataset: string | null, name: string, wkt: string | null) => {
     const geom = GEOM_OF_SHAPE[cls.shapeType] ?? null;
-    droppedFields += extraFieldCount(cls, six);
+    droppedFields += dropFields(out, cls, six);
     const fixed = src.topology?.get(cls.name.toLowerCase());
     push({
       out,
@@ -322,8 +362,11 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
     const wkt = (src && outputWkt(src.catalog.classes)) ?? allWkt;
     const left = new Map((src?.catalog.classes ?? []).filter((c) => !c.error).map((c) => [c.name.toLowerCase(), c]));
     schemas.add(db.name);
+    const bad = leaveOut(out, src);
     for (const ds of frame)
       for (const spec of ds.classes) {
+        // An empty class would look like one that never had data.
+        if (bad.has(spec.name.toLowerCase())) continue;
         // The class as in the template (fields, aliases, domains), from the schema GeoPackage…
         push({
           out,
@@ -341,7 +384,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
         left.delete(spec.name.toLowerCase());
         if (cls.name !== spec.name) renamed++;
         if ((cls.dataset ?? '').toLowerCase() !== ds.name.toLowerCase()) moved++;
-        droppedFields += extraFieldCount(cls, new Set(spec.fields.flatMap((f) => [f.name, f.formerly ?? f.name]).map((n) => n.toLowerCase())));
+        droppedFields += dropFields(out, cls, new Set(spec.fields.flatMap((f) => [f.name, sourceField(f, cls)?.name ?? f.name]).map((n) => n.toLowerCase())));
         const fixed = src.topology?.get(cls.name.toLowerCase());
         if (!cls.rowCount || fixed === '') continue;
         push({
@@ -373,6 +416,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
     const out = outName(dbName);
     outputOf[src.key] = out;
     const wkt = outputWkt(src.catalog.classes) ?? allWkt;
+    leaveOut(out, src);
     for (const cls of src.catalog.classes) {
       if (cls.error) continue;
       const geom = GEOM_OF_SHAPE[cls.shapeType] ?? null;
@@ -414,9 +458,10 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
       srName ? `Hệ tọa độ ${srName}` : '',
       created ? `Tạo ${created} lớp rỗng theo mẫu (đủ các nhóm dữ liệu bắt buộc)` : '',
       droppedFields ? `Xóa ${droppedFields} trường dư (ngoài các trường của mẫu)` : '',
+      lost.length ? `Trường dư có dữ liệu đã bỏ: ${lost.slice(0, 20).join(', ')}${lost.length > 20 ? ` và ${lost.length - 20} trường khác` : ''} — còn cần thì lấy lại từ file gốc` : '',
       renamed ? `Sửa tên ${renamed} lớp theo đúng quy định` : '',
       moved ? `Chuyển ${moved} lớp về đúng nhóm dữ liệu` : '',
     ].filter(Boolean),
   );
-  return { steps, outputs, notes, schemas: [...schemas], outputOf };
+  return { steps, outputs, notes, schemas: [...schemas], unreadable, outputOf };
 }

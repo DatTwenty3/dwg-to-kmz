@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Vec2 } from '@/lib/cad/types';
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
-import { auditTopology, fixable, fixTopology, type TopologyClass } from '@/lib/dwg2gdb/topology';
+import { auditTopology, coincidentAreas, fixable, fixTopology, topologyNotes, twinGroups, type TopologyClass } from '@/lib/dwg2gdb/topology';
 
 const box = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
 const area = (phanLoai: string, ...rings: number[][][]): GisFeature => ({ tenDoiTuong: null, phanLoai, ghiChu: null, geometry: { type: 'MultiPolygon', coordinates: [rings] } });
@@ -420,6 +420,63 @@ describe('topology of the written features', () => {
     expect(fixTopology([land, centre, red], ranh).roadLand).toBe(0);
     const bare = A([area('Đất ở', box(0, 0, 400, 80))]);
     expect(fixTopology([bare, centre], ranh).roadLand).toBe(0);
+  });
+
+  describe('one region with two land uses', () => {
+    const twin = (extra: object = {}) => [area('Đất ở', box(0, 0, 100, 100)), { ...area('Đất nghĩa trang', box(0, 0, 100, 100)), ...extra }, area('Đất ở', box(200, 0, 400, 100))];
+    const sums = (c: TopologyClass) => Object.fromEntries([...new Set(c.features.map((f) => f.phanLoai))].sort().map((k) => [k, Math.round(c.features.filter((f) => f.phanLoai === k).reduce((t, f) => t + multiArea(polys(f)), 0))]));
+
+    it('the rarer kind stays whatever the row order, and the note says which went', () => {
+      for (const fs of [twin(), twin().reverse()]) {
+        const c = A(fs);
+        const s = fixTopology([c], BIG);
+        expect(sums(c)).toEqual({ 'Đất nghĩa trang': 10000, 'Đất ở': 20000 });
+        expect(topologyNotes(s).join(' | ')).toContain('1 chỗ có hai vùng trùng khít khác loại (1 ha) — giữ "Đất nghĩa trang", bỏ "Đất ở"');
+      }
+    });
+
+    it("the user's choice comes first, a hatch before an outline, road land last", () => {
+      const chosen = A(twin());
+      fixTopology([chosen], BIG, undefined, (cls, a, b) => (cls === 'ChucNangSuDungDat_A' && [a, b].includes('Đất nghĩa trang') ? 'Đất ở' : null));
+      expect(sums(chosen)).toEqual({ 'Đất ở': 30000 });
+      const drawn = A([{ ...area('Đất ở', box(0, 0, 100, 100)), evidence: 1 }, { ...area('Đất nghĩa trang', box(0, 0, 100, 100)), evidence: 0 }]);
+      fixTopology([drawn], BIG);
+      expect(sums(drawn)).toEqual({ 'Đất ở': 10000 });
+      const road = A([area('Đất ở', box(0, 0, 100, 100)), area('Đất giao thông', box(0, 0, 100, 100)), area('Đất ở', box(200, 0, 400, 100))]);
+      fixTopology([road], BIG);
+      expect(sums(road)).toEqual({ 'Đất ở': 30000 });
+    });
+
+    it('nearly the same outline (≥ 95 %) counts, a smaller parcel inside a bigger one does not', () => {
+      expect(coincidentAreas([area('a', box(0, 0, 100, 100)), area('b', box(0, 0, 100, 97))])).toHaveLength(1);
+      expect(coincidentAreas([area('a', box(0, 0, 100, 100)), area('b', box(0, 0, 100, 90))])).toHaveLength(0);
+      expect(coincidentAreas([area('a', box(0, 0, 100, 100)), area('a', box(0, 0, 100, 100))])).toHaveLength(0);
+    });
+
+    it('a parcel written twice is one place; the dropped twin is one more source of the kept one', () => {
+      const c = A([{ ...area('Đất ở', box(0, 0, 100, 100)), refs: [[['f1', 1]]] }, { ...area('Đất công cộng', box(0, 0, 100, 100)), refs: [[['f1', 2]]] }, area('Đất công cộng', box(0, 0, 100, 100)), area('Đất ở', box(200, 0, 500, 100))]);
+      const s = fixTopology([c], BIG);
+      expect(twinGroups(s.twins)).toMatchObject([{ keep: 'Đất công cộng', drop: 'Đất ở', regions: 1, m2: 10000 }]);
+      expect(sums(c)).toEqual({ 'Đất công cộng': 10000, 'Đất ở': 30000 });
+      expect(c.features.find((f) => f.phanLoai === 'Đất công cộng')!.refs).toEqual([[['f1', 2]], [['f1', 1]]]);
+    });
+  });
+
+  it("a class of the office's own keeps its many-part features whole; one of the template is one feature per polygon", () => {
+    const tree = (): GisFeature => ({ ...area('Cây', box(0, 0, 2, 2)), geometry: { type: 'MultiPolygon', coordinates: [[box(0, 0, 2, 2)], [box(3, 0, 5, 2)]] } });
+    const own: TopologyClass = { cls: 'PhuBeMat_A', geom: 'A', features: [tree()] };
+    expect(fixTopology([own], null).partsSplit).toBe(0);
+    expect(own.features).toHaveLength(1);
+    expect(auditTopology([own]).filter(fixable)).toEqual([]);
+    const land = A([tree()]);
+    fixTopology([land], null);
+    expect(land.features).toHaveLength(2);
+  });
+
+  it('an area without polygons is dropped, not a crash', () => {
+    const c = A([{ ...area('Đất ở', box(0, 0, 1, 1)), geometry: { type: 'MultiPolygon', coordinates: [] } }, area('Đất ở', box(0, 0, 50, 50))]);
+    fixTopology([c], BIG);
+    expect(c.features).toHaveLength(1);
   });
 
   it('a pipe ending 0,49 m beside another it runs along is joined to it by a stub (Bình Phú QuyHoach cấp nước 27/9)', () => {

@@ -42,6 +42,78 @@ export function loopToRing(loop: SrcLoop): Vec2[] {
   return pts;
 }
 
+/** Edges further apart than this (drawing units) do not belong to the same piece of the boundary. */
+const EDGE_JOIN = 0.01;
+
+const near = (a: Vec2, b: Vec2, tol: number) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
+
+/**
+ * Rings of one boundary loop. A loop AutoCAD marks "not closed" (path flag 32) lists the edges of many separate pieces one after
+ * the other (a road network: 4.010 edges, 68 jumps of up to 11 km); drawn as one ring every jump becomes a spike across the map.
+ * Such a loop is cut at the jumps, pieces that meet end to end are joined again, and a piece that still does not close is left
+ * out unless its ends are close compared with its length. A loop without jumps is returned as it is.
+ */
+export function loopToRings(loop: SrcLoop): { rings: Vec2[][]; open: number } {
+  if (loop.kind === 'poly') return { rings: [loopToRing(loop)], open: 0 };
+  let pieces: Vec2[][] = [];
+  let cur: Vec2[] = [];
+  for (const e of loop.edges) {
+    const pts = edgePoints(e);
+    if (pts.length === 0) continue;
+    const last = cur[cur.length - 1];
+    if (last && !near(last, pts[0], EDGE_JOIN)) {
+      pieces.push(cur);
+      cur = [];
+    }
+    for (const p of pts) pushUnique(cur, p);
+  }
+  if (cur.length > 0) pieces.push(cur);
+  // One piece, or edges that merely leave small gaps between them: the loop is one ring, as it always was.
+  if (pieces.length <= 1) return { rings: [loopToRing(loop)], open: 0 };
+  const length = pieces.reduce((s, p) => s + pathLength(p), 0);
+  let jump = 0;
+  for (let i = 0; i < pieces.length; i++) {
+    const a = pieces[i][pieces[i].length - 1];
+    const b = pieces[(i + 1) % pieces.length][0];
+    jump = Math.max(jump, Math.hypot(a[0] - b[0], a[1] - b[1]));
+  }
+  if (jump <= length * 0.01) return { rings: [loopToRing(loop)], open: 0 };
+
+  const rings: Vec2[][] = [];
+  const isClosed = (p: Vec2[]) => p.length >= 4 && near(p[0], p[p.length - 1], EDGE_JOIN);
+  const take = (p: Vec2[]) => rings.push(p.slice(0, -1));
+  pieces = pieces.filter((p) => (isClosed(p) ? (take(p), false) : p.length >= 2));
+  let open = 0;
+  while (pieces.length > 0) {
+    let chain = pieces.pop()!;
+    for (let grown = true; grown && !isClosed(chain); ) {
+      grown = false;
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i];
+        const end = chain[chain.length - 1];
+        const next = near(end, p[0], EDGE_JOIN) ? p : near(end, p[p.length - 1], EDGE_JOIN) ? [...p].reverse() : null;
+        if (next) chain = [...chain, ...next.slice(1)];
+        else if (near(chain[0], p[p.length - 1], EDGE_JOIN)) chain = [...p, ...chain.slice(1)];
+        else if (near(chain[0], p[0], EDGE_JOIN)) chain = [...[...p].reverse(), ...chain.slice(1)];
+        else continue;
+        pieces.splice(i, 1);
+        grown = true;
+        break;
+      }
+    }
+    if (isClosed(chain)) take(chain);
+    else if (chain.length >= 3 && near(chain[0], chain[chain.length - 1], pathLength(chain) * 0.02)) rings.push(chain);
+    else open++;
+  }
+  return { rings, open };
+}
+
+function pathLength(p: Vec2[]): number {
+  let s = 0;
+  for (let i = 1; i < p.length; i++) s += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+  return s;
+}
+
 export function ringArea(r: Vec2[]): number {
   let s = 0;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] - r[i][0]) * (r[j][1] + r[i][1]);

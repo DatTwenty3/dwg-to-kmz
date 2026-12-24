@@ -1,7 +1,7 @@
 // Areas of one class drawn on top of each other (two hatches of the same symbol, a patch of the same land use over a bigger parcel):
 // they are one region, not two overlapping rows. Overlapping polygons of the same phanLoai (and not of two different names) are
 // united into one MultiPolygon; polygons that only share an edge stay what they are, two neighbouring parcels.
-import polygonClipping from 'polygon-clipping';
+import polygonClipping from '../vendor/polygonClipping';
 import type { GisFeature, SourceRef } from './features';
 
 type Poly = number[][][];
@@ -22,7 +22,7 @@ const ring = (r: number[][]): number => {
 const polyArea = (p: Poly): number => p.reduce((t, r, k) => t + (k === 0 ? ring(r) : -ring(r)), 0);
 export const multiArea = (m: Multi): number => m.reduce((t, p) => t + polyArea(p), 0);
 
-function bounds(m: Multi): [number, number, number, number] {
+export function bounds(m: Multi): [number, number, number, number] {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -61,6 +61,7 @@ function unite(parts: GisFeature[], areas: number[]): GisFeature {
     const f = parts[i];
     merged.tenDoiTuong ??= f.tenDoiTuong;
     merged.ghiChu ??= f.ghiChu;
+    if (f.evidence !== undefined) merged.evidence = Math.max(f.evidence, merged.evidence ?? 0) as 0 | 1 | 2;
     if (f.attrs) merged.attrs = { ...f.attrs, ...(merged.attrs ?? {}) };
   }
   // One alternative holding every object of every part (a region goes when any of its objects is taken out).

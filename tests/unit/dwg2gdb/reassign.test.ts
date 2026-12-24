@@ -76,3 +76,26 @@ describe('other outputs follow', () => {
     expect(coverageReport(inputs, mapping, built.classes, re)).toMatchObject({ total: 2, covered: 2, attention: 0 });
   });
 });
+
+describe('one region drawn as two land uses', () => {
+  const sq = (y: number): [number, number][] => [[0, y], [100, y], [100, y + 100], [0, y + 100]];
+  const outline = (layer: string, y = 0): CadEntity => ({ kind: 'polyline', layer, color: '#ffffff', points: sq(y), closed: true });
+  const hatch = (layer: string, y = 0): CadEntity => ({ kind: 'polygon', layer, color: '#ffffff', fillOpacity: 0.5, rings: [sq(y)] });
+  const kinds = (inputs: ReturnType<typeof input>[], m: Map<string, MappingEntry>, re?: Map<string, ReassignEntry>) =>
+    (buildFeatures(inputs, m, { ...opts, reassign: re }).classes.find((c) => c.target === land)?.features ?? []).map((f) => f.phanLoai);
+  const homes: MappingEntry = { target: land, phanLoai: 'Đất ở' };
+  const office: MappingEntry = { target: land, phanLoai: 'Đất công cộng' };
+
+  it('in one drawing the rarer land use stays, whichever was drawn first (An Phú Tân: the commune office became homes)', () => {
+    const m = new Map([[rowKey('a', 'NHA', 'L'), homes], [rowKey('a', 'UBND', 'L'), office]]);
+    for (const ents of [[outline('NHA'), outline('UBND'), outline('NHA', 300)], [outline('UBND'), outline('NHA'), outline('NHA', 300)]])
+      expect(kinds([input('a', doc(ents))], m).sort()).toEqual(['Đất công cộng', 'Đất ở']);
+  });
+
+  it('a hatch wins over an outline, and the kind the user gave the object over both', () => {
+    const m = new Map([[rowKey('a', 'NHA', 'A'), homes], [rowKey('a', 'UBND', 'L'), office]]);
+    const d2 = doc([outline('UBND'), hatch('NHA')]);
+    expect(kinds([input('a', d2)], m)).toEqual(['Đất ở']);
+    expect(kinds([input('a', d2)], m, new Map([[reassignKey('a', 0), { target: land, phanLoai: null }]]))).toEqual(['Đất công cộng']);
+  });
+});

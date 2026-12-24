@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appendixNames, type ClassData } from '@/lib/dwg2gdb/features';
 import { classGeoJson, defaultTenDoiTuong, templateAttributes } from '@/lib/dwg2gdb/plan';
 import { appendixName, landUseOfAppendixName } from '@/lib/dwg2gdb/tt16Symbols';
+import { compactName, landUseOf } from '@/lib/dwg2gdb/suggest';
 import { infraNames, muc8Name, MUC8_NAMES } from '@/lib/dwg2gdb/infraNames';
 
 // hosoquyhoach.gis.vn (Bình Phú, 12/2026): tenDoiTuong is a required field (an empty one is an error), and phanLoai
@@ -47,6 +48,8 @@ describe('phanLoai of land use = the symbol name of Phụ lục I', () => {
     // Mục 7 has no symbol for perennial crops: they are drawn as its wider "Đất trồng trọt khác"; other Mục have none.
     expect(appendixName(7, 'Đất trồng cây lâu năm')).toBe('Đất trồng trọt khác');
     expect(appendixName(2, 'Đất trồng cây lâu năm')).toBeNull();
+    expect(appendixName(7, 'Đất văn hóa')).toBe('Đất công cộng');
+    expect(landUseOf(compactName('DAT_XD_ONT'))).toBe('Đất ở');
     expect(appendixName(7, 'Đất trồng cây lâu năm (không có trong Phụ lục)')).toBeNull();
   });
 
@@ -85,6 +88,7 @@ describe('phanLoai of infrastructure = the names of Phụ lục I, Mục 8', () 
     expect(muc8Name('MangLuoiThoatNuocMua_L', 'Mương nắp đan')?.phanLoai).toBe('Mương có nắp đan');
     expect(muc8Name('MangLuoiCapThongTin_L', 'Tuyến cáp thông tin')?.phanLoai).toBe('Tuyến thông tin nổi');
     expect(muc8Name('CongTrinhCBKT_P', 'Hố ga thoát nước mưa')?.phanLoai).toBe('Giếng thu');
+    expect(muc8Name('CongTrinhCBKT_P', 'Miệng xả')).toMatchObject({ phanLoai: 'Miệng xả', set: { loaiCongTrinh: { value: 'Miệng xả' } } });
   });
 
   it('replaces raw layer names of roads and bridges', () => {

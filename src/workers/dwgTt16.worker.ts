@@ -59,7 +59,9 @@ import { checkWrittenGeometry, datasetKey, gdal, gdalFailure, gdbZipFile, nextPr
 declare const self: DedicatedWorkerGlobalScope;
 
 export type DwgTt16Request =
-  | { type: 'load'; files: { path: string; file: File }[] }
+  /** `run` = how many folders the page has opened: part of the drawings' ids, so nothing kept for an earlier dossier
+   *  (removed objects, Đổi lớp, the preview asked for) can match a drawing of this one. */
+  | { type: 'load'; run: number; files: { path: string; file: File }[] }
   | { type: 'preview'; drawingId: string; crs: CrsOptions; layers: string[] | null }
   /** Read the hatch colours against another Mục of Phụ lục I (null: colours off): the rows are made again. */
   | { type: 'section'; section: number | null }
@@ -146,11 +148,11 @@ const post = (m: DwgTt16Response) => self.postMessage(m);
 let parsed: ParsedDrawing[] = [];
 let analysis: ReturnType<typeof analyzeDrawings> | null = null;
 
-async function load(files: { path: string; file: File }[]) {
+async function load(files: { path: string; file: File }[], run: number) {
   const t0 = performance.now();
   const wasmBaseUrl = `${self.location.origin}/wasm`;
   const input = files.map(({ path, file }, i) => ({
-    id: `f${i}`,
+    id: `f${run}-${i}`,
     name: path.replace(/^.*\//, ''),
     path,
     size: file.size,
@@ -474,7 +476,7 @@ self.onmessage = (ev: MessageEvent<DwgTt16Request>) => {
   const m = ev.data;
   const fail = (during: 'load' | 'preview' | 'output' | 'export') => (e: unknown) =>
     post({ type: 'error', during, message: e instanceof Error ? e.message : String(e) });
-  if (m.type === 'load') load(m.files).catch(fail('load'));
+  if (m.type === 'load') load(m.files, m.run).catch(fail('load'));
   else if (m.type === 'preview') {
     try {
       preview(m.drawingId, m.crs, m.layers);

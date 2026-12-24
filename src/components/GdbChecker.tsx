@@ -23,6 +23,7 @@ import { suggestProvince, type ProvinceSuggestion } from '@/lib/gdb/crs';
 import { ROOT, rowsFor, type Row, type Selection } from '@/lib/gdb/rows';
 import { describeMaThongTin, parseMaHoSo, parseMaThongTin, PROVINCE_CODES } from '@/lib/gdb/tt16';
 import type { GdbWorkerRequest, GdbWorkerResponse } from '@/workers/gdb.worker';
+import type { TwinConflict } from '@/lib/gdb/topologyCheck';
 import {
   IconAlert,
   IconCheckCircle,
@@ -582,6 +583,8 @@ export default function GdbChecker() {
   const [mapLoading, setMapLoading] = useState(false);
   /** Topology of the uploaded files: measured after the report (null = not yet / failed). */
   const [topo, setTopo] = useState<TopoState>({ busy: false, checked: [], error: null });
+  /** Regions with two land uses (null: still being looked for), asked about in "Chuẩn hóa TT16". */
+  const [conflicts, setConflicts] = useState<TwinConflict[] | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
   /** Issue panel width (px) on wide screens; dragged by its left edge. */
   const [mapW, setMapW] = useState(400);
@@ -625,9 +628,11 @@ export default function GdbChecker() {
     setMapError(null);
     setMapLoading(true);
     setTopo({ busy: true, checked: [], error: null });
+    setConflicts(null);
     w.onmessage = (ev: MessageEvent<GdbWorkerResponse>) => {
       const m = ev.data;
       if (m.type === 'progress') setProgress(m);
+      else if (m.type === 'twins') setConflicts(m.conflicts);
       else if (m.type === 'topology') {
         setTopo({ busy: false, checked: m.checked, error: m.error ?? null });
         // A new object: the report was changed in the worker, not here.
@@ -1269,6 +1274,7 @@ export default function GdbChecker() {
           rep={rep}
           files={picked}
           provinceCode={provinceCode}
+          conflicts={conflicts}
           onClose={() => setNormalizeOpen(false)}
           onOpenResult={(file) => {
             setNormalizeOpen(false);

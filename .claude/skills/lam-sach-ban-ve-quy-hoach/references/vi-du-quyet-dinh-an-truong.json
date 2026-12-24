@@ -1,0 +1,281 @@
+{
+ "overrides": [
+  {
+   "layer": "Duong lien ap - Truc chinh noi dong",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "HTKT_GT_Giaothong",
+   "why": "dải hatch xám dài 1,8 km là mặt đường liên ấp / trục chính nội đồng, không phải vùng cảnh quan"
+  },
+  {
+   "drawing": "XR_hientrang cty",
+   "layer": "DUONG_NHUA",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Nhua",
+   "why": "hai mép mặt đường nhựa khảo sát (nét song song) — lòng đường, không phải tim đường"
+  },
+  {
+   "drawing": "XR_hientrang cty",
+   "layer": "DUONG_BETONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Betong",
+   "why": "hai mép mặt đường bê tông khảo sát (nét song song) — lòng đường, không phải tim đường"
+  },
+  {
+   "drawing": "xref giao thong",
+   "layer": "DUONG_NHUA",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "why": "đường viền của vùng tô mặt đường nhựa hiện trạng (vùng tô vẫn giữ), không phải tim đường"
+  },
+  {
+   "drawing": "QH07",
+   "layer": "E",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_CD_Duongday22kV",
+   "look": true,
+   "why": "tuyến điện nổi 22 kV quy hoạch: chú giải QH07 chỉ có 22 kV, kiểu nét DD15kv là kiểu cũ còn sót"
+  },
+  {
+   "layer": "LOGIOI_LINE",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Logioi",
+   "why": "lộ giới (hai nét hai bên tim đường)"
+  },
+  {
+   "drawing": "QH07",
+   "layer": "/^(H|VE)$/",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "maxSize": 120,
+   "point": "HTKT_CD_Trambienap",
+   "why": "ký hiệu trạm biến áp 22/0,4 kV (theo chú giải QH07)"
+  },
+  {
+   "drawing": "QH07",
+   "layer": "DAT_XD_Congcong",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "ifColor": "#ff0000",
+   "point": "HTKT_CD_Trambienap",
+   "why": "tam giác tô đỏ của ký hiệu trạm biến áp (vẽ nhầm lên layer đất công cộng)"
+  },
+  {
+   "drawing": "QH07",
+   "layer": "VE",
+   "action": "drop",
+   "why": "khung bản vẽ"
+  },
+  {
+   "drawing": "QH08",
+   "layer": "QH-TT",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "ifColor": "#00cc99",
+   "point": "HTKT_TTLL_Buudien",
+   "gap": 10,
+   "why": "ký hiệu tổng đài bưu điện vẽ trên layer cáp"
+  },
+  {
+   "drawing": "QH08",
+   "layer": "/^AUDIT_/i",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "point": "HTKT_TTLL_Buudien",
+   "gap": 10,
+   "why": "ký hiệu tổng đài bưu điện (layer AUDIT do AutoCAD đặt)"
+  },
+  {
+   "drawing": "QH09",
+   "layer": "THOAT NUOC MUA",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Nhamaynuoc",
+   "point": "HTKT_CN_Nhamaynuoc",
+   "why": "ký hiệu nhà máy nước (tam giác cạnh chữ \"NHÀ MÁY NƯỚC\") — đặt nhầm layer thoát nước"
+  },
+  {
+   "drawing": "QH010",
+   "layer": "A TNM",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Miengxa",
+   "maxSize": 25,
+   "point": "HTKT_TN_Miengxa_Nuocmua",
+   "gap": 0.3,
+   "look": true,
+   "why": "đoạn 22 m ở cuối tuyến cống: miệng xả"
+  },
+  {
+   "layer": "CẦU GT",
+   "action": "keep",
+   "to": "HTKT_GT_Cau",
+   "why": "cầu giao thông"
+  },
+  {
+   "layer": "8",
+   "action": "drop",
+   "why": "ký hiệu khảo sát bị rã thành 25.000 mẩu 0,1 m — không có nội dung"
+  },
+  {
+   "layer": "14",
+   "action": "drop",
+   "why": "vòng tròn 0,6 m của ký hiệu khảo sát"
+  },
+  {
+   "layer": "32",
+   "action": "drop",
+   "why": "nét ngắn 5 m của ký hiệu khảo sát"
+  },
+  {
+   "layer": "7",
+   "action": "drop",
+   "why": "ký hiệu lẻ 1–2 m"
+  },
+  {
+   "layer": "CAODO",
+   "kind": "polyline",
+   "action": "drop",
+   "why": "mẩu ký hiệu của điểm cao độ"
+  },
+  {
+   "layer": "CAODO",
+   "kind": "text",
+   "action": "keep",
+   "to": "NEN_Diahinh_Caodo",
+   "why": "chữ cao độ đo đạc — nền địa hình"
+  },
+  {
+   "layer": "CAODO",
+   "kind": "point",
+   "action": "keep",
+   "to": "NEN_Diahinh_Diem",
+   "why": "điểm đo cao độ — nền địa hình"
+  },
+  {
+   "layer": "CÁC ĐIỂM",
+   "action": "keep",
+   "to": "NEN_Diahinh_Diem",
+   "why": "điểm đo — nền địa hình"
+  },
+  {
+   "layer": "TÊN_ĐIỂM",
+   "action": "drop",
+   "why": "số hiệu điểm đo (không phải cao độ)"
+  },
+  {
+   "layer": "ĐỘ CAO_ĐIỂM",
+   "action": "keep",
+   "to": "NEN_Diahinh_Caodo",
+   "why": "cao độ của điểm đo — nền địa hình"
+  },
+  {
+   "layer": "DIEM TOA DO",
+   "action": "keep",
+   "to": "NEN_Diahinh_MocGPS",
+   "why": "mốc GPS khảo sát"
+  },
+  {
+   "layer": "CÁC DÒNG",
+   "action": "keep",
+   "to": "NEN_Diahinh_Cacdong",
+   "why": "nét khảo sát lẻ"
+  },
+  {
+   "layer": "ENTPLINETUYEN",
+   "action": "keep",
+   "to": "NEN_Diahinh_Tuyendo",
+   "why": "tuyến đo khảo sát"
+  },
+  {
+   "layer": "RanhGioi_AnTruong_L",
+   "action": "drop",
+   "why": "bản sao ranh xã vẽ mảnh — ranh lập quy hoạch đã có"
+  },
+  {
+   "layer": "HT_DAT_NNK_Songsuoi",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "bờ sông, kênh khảo sát (đường hở, không thành vùng)"
+  },
+  {
+   "layer": "SONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "bờ sông"
+  },
+  {
+   "layer": "92_Caubetong",
+   "action": "keep",
+   "to": "HTKT_GT_Cau_Betong",
+   "why": "cầu bê tông"
+  },
+  {
+   "layer": "BV_Rg_Lapquyhoach",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Rg_lapquyhoach",
+   "color": "#ff0000",
+   "why": "ranh lập quy hoạch — giữ nguyên nét gốc (rộng 5 m, kiểu nét chấm tròn)"
+  },
+  {
+   "layer": "/^HT_Nuoc THAI_Ho ga$/i",
+   "kind": "text",
+   "action": "keep",
+   "to": "HTKT_TN_Ghichu",
+   "why": "nhãn cống \"L.…D…-i=…\" (chiều dài, đường kính, độ dốc)"
+  },
+  {
+   "layer": "/^HT_Nuoc THAI_Ho ga$/i",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Huongthoatnuoc",
+   "look": true,
+   "why": "gạch chân + mũi tên hướng chảy của nhãn cống (mỗi nhãn 1 nét, 1 mũi tên) — không phải hố ga nước thải dù tên layer ghi vậy"
+  },
+  {
+   "layer": "/^HT_Nuoc mua_Ho ga$/i",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Hoga",
+   "point": "HTKT_TN_Hoga_Nuocmua",
+   "gap": 0.3,
+   "why": "ký hiệu hố ga (ô vuông + hai nửa tô) — mỗi ký hiệu một điểm, không đếm đôi theo hai nửa"
+  },
+  {
+   "layer": "/truc chinh noi dong/i",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Duongtrucchinhnoidong",
+   "why": "đường trục chính nội đồng"
+  },
+  {
+   "layer": "DUONG_DIEN",
+   "action": "keep",
+   "to": "NEN_Diahinh_Cotdien",
+   "why": "ký hiệu cột điện khảo sát (vài mét, rời nhau) — nền đo đạc, không phải tuyến điện"
+  },
+  {
+   "layer": "SONG_HO",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "mép sông, kênh — nền đo đạc"
+  },
+  {
+   "layer": "TEN KENH_RACH_SONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Kenh_Rach",
+   "why": "tim kênh, rạch (nét đứt)"
+  },
+  {
+   "layer": "Level 10",
+   "action": "drop",
+   "why": "đoạn nét lẻ (DGN level)"
+  }
+ ]
+}

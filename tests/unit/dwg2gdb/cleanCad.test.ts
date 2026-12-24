@@ -81,12 +81,22 @@ describe.skipIf(!IN || !existsSync(IN))('Làm sạch bản vẽ theo TT16', () =
 
     // The look of the boundary line is the folder's: maps without a boundary of their own draw the shared one with it.
     const boundarySample = boundaryLineSample(a.drawings.filter((d) => d.included).map((d) => docOf.get(d.id)!.doc));
-    for (const m of mains) {
-      const group = a.drawings.filter((d) => d.included && (d.id === m.id || d.owner?.id === m.id));
-      const inputs = group.map((g) => { const p = docOf.get(g.id)!; return { id: g.id, name: g.name, doc: p.doc, inside: a.inside.get(g.id)!, color: colors.get(g.id), role: g.role }; });
+    // An existing-state survey attached to a planning map is its background there, and makes a clean map of its own: the data of
+    // HienTrang.gdb (a folder without a "hiện trạng" map: An Trường, Tập Sơn). Read once, however many maps attach it.
+    const isHt = (d: { role: (typeof mains)[number]['role'] }) => roleById(d.role).db === 'HienTrang';
+    const groupOf = (m: (typeof mains)[number]) => a.drawings.filter((d) => d.included && (d.id === m.id || d.owner?.id === m.id));
+    const surveys = mains.filter((m) => !isHt(m)).flatMap((m) => groupOf(m).filter((g) => g.owner && isHt(g)));
+    const oneEach = [...new Map(surveys.map((g) => [`${g.name.toLowerCase()} ${docOf.get(g.id)!.doc.entities.length}`, g])).values()];
+    const jobs = mains.map((m) => ({ m: { id: m.id, name: m.name, role: m.role }, group: groupOf(m), survey: false }));
+    if (oneEach.length) jobs.push({ m: { id: 'ht-xref', name: 'HT_Hien trang tu xref.dwg', role: 'ht-sdd' }, group: oneEach, survey: true });
+    const planTexts = mains.flatMap((m) => drawingTexts(docOf.get(m.id)!.doc));
+    for (const { m, group, survey } of jobs) {
+      const inputs = group.map((g) => { const p = docOf.get(g.id)!; return { id: g.id, name: g.name, doc: p.doc, inside: a.inside.get(g.id)!, color: colors.get(g.id), role: g.role, asBase: !survey && !isHt(m) && isHt(g) }; });
       const res: CleanResult = cleanDocument(inputs, mapping, a.boundary?.ring ?? null, overrides, { keepBase: process.env.CLEAN_NEN !== '0', boundarySample });
+      // A survey xref that only holds the base (parcels, spot heights — Lưu Nghiệp Anh) is already the base of the planning maps.
+      if (survey && !res.doc.layers.some((l) => !/^(NEN|BV|KYHIEU|XEM)_/.test(l.name))) continue;
       const base = safe(m.name);
-      const titles = MODE === 'clean' ? addTitleBlock(res.doc, m.role, inputs.flatMap((i) => drawingTexts(i.doc))) : [];
+      const titles = MODE === 'clean' ? addTitleBlock(res.doc, m.role, survey ? planTexts : inputs.flatMap((i) => drawingTexts(i.doc))) : [];
       md.push(`## ${m.name}`, '', `${roleById(m.role).label} · ${group.length} tệp (kể cả xref: ${group.filter((g) => g.owner).map((g) => g.name).join(', ') || 'không'}) · đọc ${fmt(res.totals.read)} đối tượng → ${MODE === 'clean' ? `**giữ ${fmt(res.totals.kept)}**, ` : `đề xuất giữ ${fmt(res.totals.kept)}, `}ngoài ranh ${fmt(res.totals.outside)}, bỏ/gộp ${fmt(res.totals.read - res.totals.kept - res.totals.outside)}.`, '');
 
       // The originals, as drawn (xrefs included), and the area they are shown in: the planning boundary plus a margin.

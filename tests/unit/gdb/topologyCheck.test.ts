@@ -4,8 +4,9 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { GisFeature } from '@/lib/dwg2gdb/features';
 import { auditNote, auditTopology, fixable, type TopologyClass } from '@/lib/dwg2gdb/topology';
-import { collectGdbs, runCheck, type GdbEntry } from '@/lib/gdb';
-import { applyTopologyAudit, auditGdbs } from '@/lib/gdb/topologyCheck';
+import { multiArea } from '@/lib/dwg2gdb/overlap';
+import { collectGdbs, readCatalog, runCheck, type GdbEntry } from '@/lib/gdb';
+import { applyTopologyAudit, auditGdbs, findTwinConflicts, fixSourceTopology } from '@/lib/gdb/topologyCheck';
 import { FIXTURE_HOSOGIS } from '../fixtures';
 
 const box = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
@@ -100,4 +101,40 @@ describe.skipIf(!existsSync(FIXTURE_HOSOGIS))('the check of an uploaded HoSoGIS 
     expect(added).toBeGreaterThan(0);
     expect(added).toBeGreaterThanOrEqual(total);
   }, 600_000);
+});
+
+// Nhị Long: cemeteries and public land stood under parcels "Đất ở" of the same outline, and the row order decided.
+describe.skipIf(!existsSync(FIXTURE_HOSOGIS))('one region with two land uses, Nhị Long', () => {
+  const walk = (dir: string, root: string): GdbEntry[] =>
+    readdirSync(dir).flatMap((n) => {
+      const f = join(dir, n);
+      return statSync(f).isDirectory() ? walk(f, root) : [{ path: relative(root, f).replace(/\\/g, '/'), read: async () => readFileSync(f) }];
+    });
+  const cemetery = 'Đất nghĩa trang, nghĩa địa (Hiện trạng)';
+  const homes = 'Đất ở (Hiện trạng)';
+
+  it('the row order does not matter, the conflicts are listed once per pair of kinds, and the choice is followed', async () => {
+    const g = collectGdbs(walk(FIXTURE_HOSOGIS, join(FIXTURE_HOSOGIS, '..'))).gdbs.find((x) => /^hientrang/i.test(x.name))!;
+    const cat = await readCatalog(g);
+    const land = cat.classes.find((c) => c.name === 'ChucNangSuDungDat_A')!;
+    const catalog = (reversed: boolean) => ({ ...cat, classes: [reversed ? { ...land, features: () => [...land.features!()].reverse()[Symbol.iterator]() as ReturnType<NonNullable<typeof land.features>> } : land] });
+    const ha = (reversed: boolean, keep?: Record<string, string>) => {
+      const fix = fixSourceTopology([{ key: 's0', name: g.name, database: 'HienTrang', catalog: catalog(reversed) }], { keep });
+      const by: Record<string, number> = {};
+      for (const f of JSON.parse(fix.layers[0].json).features) by[f.properties.phanLoai] = (by[f.properties.phanLoai] ?? 0) + multiArea(f.geometry.coordinates) / 1e4;
+      return { by, notes: fix.notes.join(' | ') };
+    };
+    const conflicts = await findTwinConflicts([{ db: 'HienTrang', catalog: catalog(false) }]);
+    const c = conflicts.find((x) => x.kinds.includes(cemetery))!;
+    expect(c).toMatchObject({ db: 'HienTrang', cls: 'ChucNangSuDungDat_A', kinds: [cemetery, homes], regions: 1 });
+    expect(new Set(conflicts.map((x) => x.key)).size).toBe(conflicts.length);
+
+    const a = ha(false);
+    const b = ha(true);
+    for (const k of Object.keys(a.by)) expect(b.by[k], k).toBeCloseTo(a.by[k], 1);
+    expect(a.by[cemetery]).toBeCloseTo(4.26, 1);
+    expect(a.notes).toMatch(/giữ "Đất nghĩa trang, nghĩa địa \(Hiện trạng\)", bỏ "Đất ở \(Hiện trạng\)" \(OBJECTID giữ\/bỏ: \d+\/\d+/);
+    const chosen = ha(false, { [c.key]: homes });
+    expect(chosen.by[cemetery]).toBeCloseTo(4.26 - 2.26, 1);
+  }, 60_000);
 });

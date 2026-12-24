@@ -185,6 +185,8 @@ export default function DwgToGdb() {
   const [preview, setPreview] = useState<{ id: string; doc: CadDocument; truncated: boolean } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  /** The drawing + KTT last asked of the worker. */
+  const [requested, setRequested] = useState<string | null>(null);
   const [view, setView] = useState<View>('review');
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -264,6 +266,8 @@ export default function DwgToGdb() {
   const dbsOf = (ds: DrawingInfo[]) => Object.fromEntries(ds.filter((d) => d.dbOverride).map((d) => [d.id, d.dbOverride as DbName]));
   const [exportState, setExportState] = useState<{ progress: Progress | null; result: Done | null; error: string | null }>({ progress: null, result: null, error: null });
   const workerRef = useRef<Worker | null>(null);
+  /** Folders opened on this page. */
+  const runRef = useRef(0);
   const folderRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
   const templateRef = useRef<HTMLInputElement>(null);
@@ -411,17 +415,35 @@ export default function DwgToGdb() {
     setPreview(null);
     setExcluded(new Map());
     setExcludedHistory([]);
+    setReassign(new Map());
+    setReassignVersion((v) => v + 1);
+    setJustMoved(null);
     setEditMode(false);
     setOutput(null);
+    setOutputLoading(false);
+    setOutputError(null);
+    setRequested(null);
+    setPreviewLoading(false);
+    setPreviewError(null);
+    setRecolor(false);
+    setEditing(null);
+    setSuspectsOpen(false);
+    setSuspectFocus(null);
+    setExportOpen(false);
+    setExportState({ progress: null, result: null, error: null });
+    setCoverage({ report: null, classes: null, loading: false });
     workerRef.current?.terminate();
     const w = new Worker(new URL('../workers/dwgTt16.worker.ts', import.meta.url), { type: 'module' });
     workerRef.current = w;
-    w.onmessage = onMessage;
+    // (a message of the worker just stopped can still be on its way)
+    w.onmessage = (ev: MessageEvent<DwgTt16Response>) => {
+      if (workerRef.current === w) onMessage(ev);
+    };
     w.onerror = () => {
       setBusy(false);
       setError('Trình duyệt dừng việc đọc bản vẽ (thiếu bộ nhớ?). Hãy bỏ bớt các file xref rất lớn rồi thử lại.');
     };
-    w.postMessage({ type: 'load', files: cad } satisfies DwgTt16Request);
+    w.postMessage({ type: 'load', run: ++runRef.current, files: cad } satisfies DwgTt16Request);
   };
 
   // A dossier dropped on the home page (it takes one drop for every tool).
@@ -444,7 +466,6 @@ export default function DwgToGdb() {
     return s;
   }, [rows, sel, mapping]);
   const previewKey = sel && crs ? `${sel}|${crs.proj4}` : null;
-  const [requested, setRequested] = useState<string | null>(null);
   useEffect(() => {
     if (!previewKey || previewKey === requested || !workerRef.current || !data) return;
     const t = setTimeout(() => {

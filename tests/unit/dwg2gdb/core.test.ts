@@ -165,6 +165,9 @@ describe('suggestions', () => {
     // a manhole drawn only as closed outlines is a point; with a hatch of its own layer the hatch is the data
     expect(suggest('ht-htkt', 'HTKT_TN_Hoga_Nuocmua', 'L', { closedShare: 1 }).target).toBe('HienTrang/HienTrangChuanBiKyThuat/CongTrinhCBKT_P');
     expect(suggest('ht-htkt', 'HTKT_TN_Hoga_Nuocmua', 'L', { closedShare: 1, layerHasPolygons: true }).target).toBeNull();
+    expect(suggest('qh-tn', 'HTKT_TN_Miengxa_Nuocmua', 'P')).toMatchObject({ target: 'QuyHoach/QuyHoachChuanBiKyThuat/CongTrinhCBKT_P', phanLoai: 'Miệng xả' });
+    expect(suggest('qh-tn', 'HTKT_TN_Miengxa_Nuocthai', 'P').target).toMatch(/CongTrinhTNTvaVSMT_P$/);
+    expect(suggest('qh-tn', 'NEN_Hientrang_Caubetong', 'L').target).toBeNull();
     expect(suggest('ht-sdd', 'NEN_Diahinh_Muongao', 'L')).toMatchObject({ target: 'NenDiaHinh/NenDiaHinh/NenDiaHinh_L', phanLoai: 'Mép sông, hồ' });
     expect(suggest('qh-sdd', 'NEN_Diahinh_Caodo', 'T', { numericShare: 1 })).toMatchObject({ target: 'NenDiaHinh/NenDiaHinh/DiemDoCao_P', phanLoai: 'Điểm độ cao' });
     expect(suggest('ht-sdd', 'NEN_Diahinh_Diem', 'P').target).toBe('NenDiaHinh/NenDiaHinh/DiemDoCao_P');

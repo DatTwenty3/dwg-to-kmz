@@ -77,7 +77,10 @@ export interface GdbTable {
   features(): Generator<{ row: Record<string, GdbValue>; shape: Uint8Array | null }>;
 }
 
-export class GdbFormatError extends Error {}
+export class GdbFormatError extends Error {
+  /** Rows the table says it holds, when its header could be read: what is lost with it. */
+  rowCount?: number;
+}
 
 class Cursor {
   constructor(
@@ -292,7 +295,28 @@ function readOffsets(tablx: DataView): number[] {
   return out;
 }
 
+/** Rows a table says it holds, from its header alone (version 3: u32 at 4; the 64-bit version 4: u64 at 16). */
+export function headerRowCount(tableBuf: ArrayBuffer | Uint8Array): number | null {
+  const tv = view(tableBuf);
+  if (tv.byteLength < 40) return null;
+  const magic = tv.getUint32(0, true);
+  const n = magic === 3 ? tv.getUint32(4, true) : magic === 4 ? Number(tv.getBigUint64(16, true)) : -1;
+  // Every row takes a few bytes at least: a bigger number is not a count.
+  return n >= 0 && n <= tv.byteLength ? n : null;
+}
+
+/** Reads a table; the error of one that cannot be read tells how many rows it holds. */
 export function readTable(tableBuf: ArrayBuffer | Uint8Array, tablxBuf: ArrayBuffer | Uint8Array): GdbTable {
+  try {
+    return parseTable(tableBuf, tablxBuf);
+  } catch (e) {
+    const err = e instanceof GdbFormatError ? e : new GdbFormatError(e instanceof RangeError ? 'File bị cắt cụt hoặc hỏng' : e instanceof Error ? e.message : String(e));
+    err.rowCount = headerRowCount(tableBuf) ?? undefined;
+    throw err;
+  }
+}
+
+function parseTable(tableBuf: ArrayBuffer | Uint8Array, tablxBuf: ArrayBuffer | Uint8Array): GdbTable {
   const tv = view(tableBuf);
   const head = new Cursor(tv);
   const magic = head.u32();

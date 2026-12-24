@@ -83,6 +83,8 @@ export interface ClassReport {
   expectedGeom: GeomCode | null;
   actualGeom: GeomCode | null;
   rowCount: number | null;
+  /** The table could not be read: why, and how many features it says it holds (null = unknown). */
+  unreadable?: { reason: string; rows: number | null };
   srName: string | null;
   sr: SrInfo | null;
   fields: FieldReport[];
@@ -248,7 +250,7 @@ interface ValueStats {
 function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass | null): { fields: FieldReport[]; extraFields: string[]; issues: Issue[]; sample: Sample | null } {
   const issues: Issue[] = [];
   if (cls.error) {
-    issues.push({ level: 'error', text: `Không đọc được bảng: ${cls.error}` });
+    issues.push({ level: 'error', text: `Không đọc được bảng${cls.errorRows ? ` (${cls.errorRows.toLocaleString('vi-VN')} đối tượng)` : ''}: ${cls.error}` });
     return { fields: [], extraFields: [], issues, sample: null };
   }
   const columns: SampleColumn[] = cls.fields.map((f) => ({ name: f.name, type: f.type, length: f.length }));
@@ -388,7 +390,12 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
   });
 
   const required = new Set([...TT16_FIELDS, ...wanted.map((w) => w.spec)].map((f) => f.name.toLowerCase()));
-  const oldNames = new Set(wanted.flatMap((w) => (!w.field && w.old ? [w.old.toLowerCase()] : [])));
+  // Fields of the class present under their older name only (doCao for caoDo): one warning, neither missing nor extra.
+  const renamed = (template?.fields ?? []).flatMap((f) => {
+    const old = !f.required && f.formerly && !byLower.has(f.name.toLowerCase()) ? byLower.get(f.formerly.toLowerCase()) : undefined;
+    return old ? [{ name: f.name, old: old.name }] : [];
+  });
+  const oldNames = new Set([...wanted.flatMap((w) => (!w.field && w.old ? [w.old.toLowerCase()] : [])), ...renamed.map((r) => r.old.toLowerCase())]);
   const extraFields = cls.fields
     .filter((f) => f.type !== 'objectid' && f.type !== 'geometry' && !required.has(f.name.toLowerCase()) && !tplField.has(f.name.toLowerCase()) && !oldNames.has(f.name.toLowerCase()) && !SYSTEM_FIELDS.has(f.name.toLowerCase()))
     .map((f) => f.name);
@@ -396,7 +403,9 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
   if (cls.rowCount === 0) issues.push({ level: 'info', text: 'Lớp rỗng (0 đối tượng)' });
   // The class-specific fields of the template: missing ones listed once, type / length compared.
   const own = (template?.fields ?? []).filter((f) => !required.has(f.name.toLowerCase()));
-  const missing = own.filter((f) => !byLower.has(f.name.toLowerCase())).map((f) => f.name);
+  for (const r of renamed)
+    issues.push({ level: 'warn', field: r.old, text: `Trường "${r.old}" là tên cũ — đúng là "${r.name}" (Chuẩn hóa TT16 tự chuyển)`, hint: RULE_HINT.template });
+  const missing = own.filter((f) => !byLower.has(f.name.toLowerCase()) && !renamed.some((r) => r.name === f.name)).map((f) => f.name);
   if (missing.length)
     issues.push({ level: 'warn', text: `Thiếu ${missing.length} trường theo mẫu Bộ Xây dựng`, example: missing.join(', '), hint: RULE_HINT.template });
   const typeName: Record<string, string> = { string: 'TEXT', float32: 'Float', float64: 'Double', int16: 'Short', int32: 'Long', datetime: 'Date' };
@@ -455,6 +464,7 @@ function classReport(
     expectedGeom: (/_([APL])$/.exec(expected?.name ?? cls.name)?.[1] as GeomCode | undefined) ?? null,
     actualGeom: cls.geom,
     rowCount: cls.error ? null : cls.rowCount,
+    ...(cls.error ? { unreadable: { reason: cls.error, rows: cls.errorRows ?? null } } : {}),
     srName: cls.srName,
     sr: parseSr(cls.wkt),
     fields: r.fields,

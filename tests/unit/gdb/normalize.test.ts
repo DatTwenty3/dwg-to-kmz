@@ -13,6 +13,8 @@ import { auditGdbs, fixSourceTopology } from '@/lib/gdb/topologyCheck';
 import { landUseOfAppendixName } from '@/lib/dwg2gdb/tt16Symbols';
 import { placeFromReport } from '@/lib/gdb/planPlace';
 import { readTable } from '@/lib/gdb';
+import { headerRowCount } from '@/lib/gdb/filegdb';
+import { unreadableText } from '@/lib/gdb/unreadable';
 import initSqlJs from 'sql.js';
 import { FIXTURE_HAMGIANG, FIXTURE_HOSOGIS } from '../fixtures';
 
@@ -57,11 +59,63 @@ describe('missing databases', () => {
   });
 });
 
+describe('a class whose table cannot be read', () => {
+  const cls = (name: string, more: object) => ({ name, path: '', dataset: 'QuyHoachSuDungDat', alias: '', shapeType: 'esriGeometryPolygon', geom: 'A' as const, srName: null, wkt: '', extent: null, fields: [], rowCount: 0, rows: function* () {}, ...more });
+
+  it('is left out and named with its features, not replaced by an empty class; plain tables are told', () => {
+    const src = { key: 's0', name: 'QuyHoach.gdb', database: 'QuyHoach', catalog: { datasets: ['QuyHoachSuDungDat'], classes: [cls('ChucNangSuDungDat_A', { error: 'Bảng dạng 64-bit (ArcGIS Pro 3.2+) chưa hỗ trợ', errorRows: 622 })], tables: [{ name: 'ThuyetMinh', dataset: null }] } };
+    const p = planNormalization([src], { maHoSoQH: '86QHC1000001', maThongTinQH: '862611000001', createMissingDatabases: false });
+    expect(p.steps.some((s) => s.args.includes('ChucNangSuDungDat_A'))).toBe(false);
+    expect(p.unreadable.map(unreadableText)).toEqual(['QuyHoach / ChucNangSuDungDat_A (622 đối tượng): Bảng dạng 64-bit (ArcGIS Pro 3.2+) chưa hỗ trợ']);
+    expect(p.notes.join(' | ')).toMatch(/1 bảng không có hình học .*ThuyetMinh/);
+  });
+
+  it('the header alone tells how many rows a 64-bit or a cut-off table holds', () => {
+    const v4 = new DataView(new ArrayBuffer(2000));
+    v4.setUint32(0, 4, true);
+    v4.setBigUint64(16, BigInt(622), true);
+    expect(headerRowCount(v4.buffer)).toBe(622);
+    expect(() => readTable(v4.buffer, new ArrayBuffer(16))).toThrow(expect.objectContaining({ rowCount: 622, message: expect.stringMatching(/64-bit/) }));
+    const cut = new DataView(new ArrayBuffer(100));
+    cut.setUint32(0, 3, true);
+    cut.setUint32(4, 12, true);
+    cut.setBigUint64(32, BigInt(5000), true);
+    expect(() => readTable(cut.buffer, new ArrayBuffer(16))).toThrow(expect.objectContaining({ rowCount: 12, message: expect.stringMatching(/cắt cụt/) }));
+  });
+});
+
+describe('elevations under the older field name (doCao, the template of the two sample dossiers)', () => {
+  type Row = Record<string, string | number | null>;
+  const spot = (rows: Row[], types: Record<string, 'float64' | 'string'>) => ({
+    name: 'DiemDoCao_P', path: '\\NenDiaHinh\\DiemDoCao_P', dataset: 'NenDiaHinh', alias: '', shapeType: 'esriGeometryPoint', geom: 'P' as const, srName: null, wkt: '', extent: null,
+    fields: Object.entries(types).map(([name, type]) => ({ name, alias: '', type, length: type === 'string' ? 50 : 0, nullable: true })),
+    rowCount: rows.length,
+    rows: function* () { yield* rows; },
+  });
+  const plan = (rows: Row[], types: Record<string, 'float64' | 'string'>) => {
+    const p = planNormalization([{ key: 's0', name: 'NenDiaHinh.gdb', database: 'NenDiaHinh', catalog: { datasets: ['NenDiaHinh'], classes: [spot(rows, types)], tables: [] } }], { maHoSoQH: '86QHC1000001', maThongTinQH: '862611000001', createMissingDatabases: false });
+    return { sql: p.steps.find((s) => s.source === 's0')!.args.join(' '), notes: p.notes.join(' | ') };
+  };
+
+  it('doCao fills caoDo, also when an empty caoDo stands beside it; a filled caoDo wins', () => {
+    expect(plan([{ doCao: 1.5 }], { doCao: 'float64' }).sql).toMatch(/"?doCao"? AS caoDo/);
+    expect(plan([{ doCao: 1.5, caoDo: null }], { doCao: 'float64', caoDo: 'float64' }).sql).toMatch(/"?doCao"? AS caoDo/);
+    expect(plan([{ doCao: 1.5, caoDo: 2 }], { doCao: 'float64', caoDo: 'float64' }).sql).toMatch(/"?caoDo"? AS caoDo/);
+  });
+
+  it('a dropped field that held data is named, an empty one is not', () => {
+    const { notes } = plan([{ caoDo: 1, huongChu: '45', rong: null }], { caoDo: 'float64', huongChu: 'string', rong: 'string' });
+    expect(notes).toMatch(/Trường dư có dữ liệu đã bỏ: NenDiaHinh\/DiemDoCao_P\.huongChu \(1 giá trị\)/);
+    expect(notes).not.toContain('.rong');
+  });
+});
+
 const OPTS = { maHoSoQH: process.env.NORM_MAHOSO ?? '86QHC1000001', maThongTinQH: process.env.NORM_MATHONGTIN ?? '862511000001', createMissingDatabases: true };
 
 // One GDAL for the whole file, like the browser worker (gdal3.js keeps global state); each run writes to its own
 // output prefix in the shared output folder.
-const WORK = 'node_modules/.cache/gdal-normalize';
+// (GDAL_WORK: another folder, for parts of this file run at the same time in several processes.)
+const WORK = process.env.GDAL_WORK ?? 'node_modules/.cache/gdal-normalize';
 const errs: string[] = [];
 type Gdal = { open: (p: string[], o: string[], v: string[]) => Promise<{ errors: string[]; datasets: { path: string }[] }> } & Parameters<typeof executePlan>[0];
 let gdalPromise: Promise<Gdal> | null = null;
@@ -339,6 +393,23 @@ for (const [tag, dir] of [
         expect(g.crs?.status, g.fileName).toBe('ok');
         for (const d of g.datasets) if (d.actualName) expect(d.crs?.status, `${g.fileName} ${d.name}`).toBe('ok');
       }
+      // Elevations: every spot height / contour written has the value it had (read under doCao, the older name).
+      let heights = 0;
+      for (const g of collectGdbs(outEntries).gdbs) {
+        const out = await readCatalog(g);
+        for (const s of sources.filter((x) => `${x.database}.gdb` === g.name))
+          for (const c of s.catalog.classes) {
+            if (!c.fields.some((f) => f.name === 'doCao')) continue;
+            const was = new Map([...c.rows()].map((r) => [r.OBJECTID, r.doCao]));
+            for (const r of out.classes.find((x) => x.name === c.name)?.rows() ?? []) {
+              const v = was.get(r.OBJECTID);
+              if (v === null || v === undefined || String(v).trim() === '') continue;
+              heights++;
+              if (Math.abs(Number(r.caoDo) - Number(String(v).replace(',', '.'))) > 1e-6) throw new Error(`${g.name} ${c.name} ${r.OBJECTID}: ${v} → ${r.caoDo}`);
+            }
+          }
+      }
+      expect(heights).toBeGreaterThan(1000);
       expect(after.maHoSo.map(([v]) => v)).toEqual([OPTS.maHoSoQH]);
       expect(after.maThongTin.map(([v]) => v)).toEqual([OPTS.maThongTinQH]);
       await expectTemplate(outEntries);

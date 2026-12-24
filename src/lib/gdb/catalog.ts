@@ -44,6 +44,8 @@ export interface GdbClass {
   features?: () => Generator<{ row: Record<string, GdbValue>; shape: Uint8Array | null }>;
   /** Set when the class table itself could not be read (fields/rows unavailable). */
   error?: string;
+  /** With `error`: the features its header says it holds (unknown when the header is not readable either). */
+  errorRows?: number;
 }
 
 export interface GdbTableItem {
@@ -184,6 +186,7 @@ export async function readCatalog(src: GdbSource): Promise<GdbCatalog> {
         }
       } catch (e) {
         cls.error = e instanceof Error ? e.message : String(e);
+        if (e instanceof GdbFormatError) cls.errorRows = e.rowCount;
       }
       classes.push(cls);
     }

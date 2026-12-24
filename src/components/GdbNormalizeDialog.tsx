@@ -5,9 +5,11 @@
 import { useEffect, useRef, useState } from 'react';
 import BrandLoader from './BrandLoader';
 import type { SubmissionReport } from '@/lib/gdb/check';
+import { unreadableText } from '@/lib/gdb/unreadable';
 import { parseMaHoSo, parseMaThongTin } from '@/lib/gdb/tt16';
 import type { NormalizeRequest, NormalizeResponse } from '@/workers/gdbNormalize.worker';
 import { IconAlert, IconCheckCircle, IconDownload, IconSpinner, IconX, IconXCircle } from './icons';
+import type { TwinConflict } from '@/lib/gdb/topologyCheck';
 import { placeFromReport } from '@/lib/gdb/planPlace';
 import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes, usePlanPlace } from './PlanningCodes';
 
@@ -22,6 +24,7 @@ export default function GdbNormalizeDialog({
   rep,
   files,
   provinceCode,
+  conflicts,
   onClose,
   onOpenResult,
 }: {
@@ -29,6 +32,8 @@ export default function GdbNormalizeDialog({
   /** The files picked for the check (folders / zips) — normalised again from the original bytes. */
   files: Picked[];
   provinceCode: string | null;
+  /** Regions with two land uses; null while they are being looked for. */
+  conflicts: TwinConflict[] | null;
   onClose: () => void;
   /** Load the normalised zip into the checker (re-check + map). */
   onOpenResult: (file: File) => void;
@@ -52,6 +57,14 @@ export default function GdbNormalizeDialog({
   useEffect(() => () => {
     if (zipUrl) URL.revokeObjectURL(zipUrl);
   }, [zipUrl]);
+
+  /** Classes whose table cannot be read: they would be missing from the result, so the user has to agree. */
+  const unreadable = rep.gdbs.flatMap((g) =>
+    [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].flatMap((c) => (c.unreadable ? [{ db: g.fileName, cls: c.actualName ?? c.name, ...c.unreadable }] : [])),
+  );
+  const [leaveOut, setLeaveOut] = useState(false);
+  /** The user's choice between two land uses (twinKey → phanLoai); the fixed rule's where there is none. */
+  const [keep, setKeep] = useState<Record<string, string>>({});
 
   const pHoSo = parseMaHoSo(maHoSo);
   const running = !!progress && !result && !error;
@@ -80,6 +93,7 @@ export default function GdbNormalizeDialog({
       files,
       options: { maHoSoQH: maHoSo.trim(), maThongTinQH: maTT.trim(), diaDiem: place.value.trim(), createMissingDatabases: missing.length > 0 && createMissing },
       databases: Object.fromEntries(rep.gdbs.map((g) => [g.dir, g.database])),
+      keep,
       provinceCode: provinceCode ?? pHoSo.province,
     } satisfies NormalizeRequest);
   };
@@ -109,6 +123,50 @@ export default function GdbNormalizeDialog({
         <div className="ui-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px]">
           {!result && (
             <div className="space-y-4">
+              {unreadable.length > 0 && (
+                <div className="rounded-lg bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800">
+                  <p className="font-medium">{unreadable.length} lớp không đọc được, sẽ không có trong bản chuẩn hóa:</p>
+                  <ul className="ui-scroll mt-1 max-h-32 space-y-0.5 overflow-y-auto">
+                    {unreadable.map((u) => (
+                      <li key={`${u.db}/${u.cls}`}>
+                        {u.db} / {u.cls}
+                        {u.rows !== null && ` (${u.rows.toLocaleString('vi-VN')} đối tượng)`}: {u.reason}
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="mt-2 flex items-start gap-2 text-zinc-800">
+                    <input type="checkbox" className="ui-check mt-0.5" checked={leaveOut} onChange={(e) => setLeaveOut(e.target.checked)} disabled={running} />
+                    Bỏ các lớp này và vẫn chuẩn hóa phần còn lại
+                  </label>
+                </div>
+              )}
+              {!!conflicts?.length && (
+                <div className="rounded-lg bg-amber-50 px-3 py-2.5 text-[12.5px] text-zinc-700">
+                  <p className="font-medium text-amber-900">Vùng trùng khít nhưng khác loại — giữ loại nào?</p>
+                  <ul className="ui-scroll mt-1.5 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {conflicts.map((c) => (
+                      <li key={c.key} className="space-y-1">
+                        <span className="block text-zinc-500">
+                          {c.db} / {c.cls} · {c.regions.toLocaleString('vi-VN')} chỗ · {(c.m2 / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} ha
+                        </span>
+                        <select
+                          className="ui-input w-full py-1 text-[12.5px]"
+                          aria-label={`Loại giữ lại: ${c.kinds.join(' hoặc ')}`}
+                          value={keep[c.key] ?? c.kinds[0]}
+                          onChange={(e) => setKeep((k) => ({ ...k, [c.key]: e.target.value }))}
+                          disabled={running}
+                        >
+                          {c.kinds.map((k, i) => (
+                            <option key={k} value={k}>
+                              Giữ {k || '(chưa ghi phanLoai)'}, bỏ {c.kinds[1 - i] || '(chưa ghi phanLoai)'}
+                            </option>
+                          ))}
+                        </select>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <PlanningCodeFields codes={codes} provinceCode={provinceCode} disabled={running} />
               <PlaceField place={place} disabled={running} />
               {missing.length > 0 && (
@@ -140,12 +198,24 @@ export default function GdbNormalizeDialog({
 
           {result && after && (
             <div className="space-y-3">
-              <div className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium ${afterErrors ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
-                {afterErrors ? <IconAlert width={16} height={16} /> : <IconCheckCircle width={16} height={16} />}
-                {afterErrors
+              <div className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium ${afterErrors || result.unreadable.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
+                {afterErrors || result.unreadable.length ? <IconAlert width={16} height={16} /> : <IconCheckCircle width={16} height={16} />}
+                {result.unreadable.length > 0
+                  ? `Đã chuẩn hóa — thiếu ${result.unreadable.length} lớp không đọc được${afterErrors ? `, còn ${afterErrors} lỗi cần xử lý` : ''}`
+                  : afterErrors
                   ? `Đã chuẩn hóa — còn ${afterErrors} lỗi cần xử lý thủ công`
                   : `Đã chuẩn hóa — đạt Thông tư 16${afterWarns ? ` (${afterWarns} mục cần xem lại)` : ''}`}
               </div>
+              {result.unreadable.length > 0 && (
+                <ul className="space-y-1 rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-800">
+                  {result.unreadable.map((u) => (
+                    <li key={`${u.db}/${u.cls}`} className="flex gap-2">
+                      <IconXCircle width={13} height={13} className="mt-0.5 shrink-0" />
+                      {unreadableText(u)} — không có trong bản chuẩn hóa
+                    </li>
+                  ))}
+                </ul>
+              )}
               {afterErrors > 0 && (
                 <ul className="space-y-1 rounded-lg bg-zinc-50 px-3 py-2 text-[12.5px] text-zinc-700">
                   {[...after.issues, ...after.gdbs.flatMap((g) => g.issues)]
@@ -220,7 +290,7 @@ export default function GdbNormalizeDialog({
               <button className="ui-btn-ghost" onClick={onClose} disabled={running}>
                 Hủy
               </button>
-              <button className="ui-btn-primary" onClick={() => place.confirm() && start()} disabled={running || !codes.valid}>
+              <button className="ui-btn-primary" onClick={() => place.confirm() && start()} disabled={running || !codes.valid || (unreadable.length > 0 && !leaveOut)}>
                 {running ? 'Đang chuẩn hóa…' : place.warned ? 'Vẫn chuẩn hóa, để trống' : 'Chuẩn hóa và tải về'}
               </button>
             </>

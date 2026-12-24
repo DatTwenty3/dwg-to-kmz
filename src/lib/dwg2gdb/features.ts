@@ -10,7 +10,7 @@ import { colorRole, hatchSymbol, type ColorContext } from './colorClass';
 import { compactName, parseTarget, type TargetPath } from './suggest';
 import { chainIds, layerRank, layerSurface, parseBridgeText, parseRoadText, parseRouteSign, lineForSign, roadFields, textAlong, type RoadName, type RoadText } from './roads';
 import { domainCode } from '@/lib/gdb/tt16Schema';
-import { entryFor, targetOption, type MappingEntry, type ReassignEntry } from './template';
+import { entryFor, reassignKey, targetOption, type MappingEntry, type ReassignEntry } from './template';
 import { mergeOverlappingAreas } from './overlap';
 import { ROAD_LAND_NOTE } from './roadLand';
 import { fixTopology, topologyNotes } from './topology';
@@ -40,6 +40,9 @@ export interface GisFeature {
   attrs?: Record<string, string | number>;
   /** Land use label (ChucNangSuDungDatM1 lookup) when phanLoai was renamed to the Phụ lục I symbol name (appendixNames). */
   landUse?: string;
+  /** What says this area is its phanLoai: 2 = the user gave it to this very object, 1 = a hatch, 0 = an outline.
+   *  Decides between two land uses drawn on one region (coincidentAreas). */
+  evidence?: 0 | 1 | 2;
 }
 
 export interface ClassData {
@@ -414,7 +417,11 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
     return c;
   };
   const add = (c: ReturnType<typeof classOf>, f: GisFeature) => {
-    const k = dupKey(f.geometry);
+    let k = dupKey(f.geometry);
+    // One region drawn with two land uses in one drawing is not a duplicate (An Phú Tân: 52 public parcels under the outline
+    // of "Đất ở"): both go on, coincidentAreas decides and tells. From another map it is the same parcel: the first stays.
+    const on = c.cls === 'ChucNangSuDungDat_A' ? c.seen.get(k) : undefined;
+    if (on && (on.phanLoai ?? '') !== (f.phanLoai ?? '') && on.refs?.[0]?.[0]?.[0] === f.refs?.[0]?.[0]?.[0]) k += `|${f.phanLoai ?? ''}`;
     const first = c.seen.get(k);
     if (first) {
       duplicates++;
@@ -466,7 +473,8 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
           if (ring) polys = [[ring]];
         }
         if (!polys.length) return;
-        add(c, { ...base, refs, tenDoiTuong: c.dataset === 'ViTriRanhGioi' ? null : label(polys[0]), geometry: { type: 'MultiPolygon', coordinates: polys.map((p) => p.map(closeRing)) } });
+        const evidence = o.reassign?.has(reassignKey(d.id, i)) ? 2 : e.kind === 'polygon' ? 1 : 0;
+        add(c, { ...base, refs, evidence, tenDoiTuong: c.dataset === 'ViTriRanhGioi' ? null : label(polys[0]), geometry: { type: 'MultiPolygon', coordinates: polys.map((p) => p.map(closeRing)) } });
       } else if (c.geom === 'L') {
         let lines: Vec2[][] = [];
         if (e.kind === 'polyline') lines = [e.closed && !isClosedLine(e.points, false) ? [...e.points, e.points[0]] : e.points];
@@ -504,6 +512,7 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
         add(c, {
           ...base,
           refs: [members[r].map((m): SourceRef => [d.id, index[m]])],
+          evidence: 0,
           tenDoiTuong: c.dataset === 'ViTriRanhGioi' ? null : label([ring]),
           geometry: { type: 'MultiPolygon', coordinates: [[closeRing(ring)]] },
         }),

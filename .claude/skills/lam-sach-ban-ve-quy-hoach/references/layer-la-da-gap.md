@@ -196,3 +196,22 @@ Chủ dự án khoanh trên ảnh: các nét mảnh **thẳng đứng/ngang** k�
 
 ### Lưới tọa độ của tờ bản vẽ (quy tắc hình học, mọi hồ sơ)
 Lưới tọa độ (đường thẳng đúng trục, cách đều 1.000/2.000 m, kéo ra ngoài khung) đôi khi nằm chung layer với mép đường (Ngũ Lạc `H-DUONG`, Hàm Giang) và thành "Tim đường" có tên trong gdb. `coordinateGrid` (`inventory.ts`) coi là ngoài ranh: ≥ 3 đường thẳng đúng trục trên một layer, cách nhau bội số của một bước ≥ 100 m, mỗi đường vắt qua **cả hai phía** khung ranh — nên cả bản sạch, gdb và `.qgz` đều bỏ. Chỉ thấy được trên ảnh CAD đè GIS (đường đỏ kẻ ô vuông qua cả xã): **luôn xem `giaothong_toancanh.png`** sau khi xuất.
+
+## Thêm từ hồ sơ An Trường, Lưu Nghiệp Anh (làm lại), Tập Sơn (12/2026; mẫu `vi-du-quyet-dinh-an-truong.json`, `vi-du-quyet-dinh-tap-son.json`, `vi-du-quyet-dinh-luu-nghiep-anh-v2.json`)
+
+| Layer | Thật ra là | Quyết định |
+|---|---|---|
+| `DUONG_NHUA`, `DUONG_BETONG`, `DUONGMON` (khảo sát) | **hai mép mặt đường** (cặp nét song song, độ rộng 0) — web app đọc thành tim đường nên mỗi đường ra hai "tim" | `HTKT_GT_Longduong_<Nhua/Betong/Duongmon>`; trên bản quy hoạch là viền của vùng tô mặt đường → `BV_Vienthua` |
+| `HTKT_GT_Nongthon` | cùng layer hai thứ: nét rộng ≥ 4 m = tim đường, nét mảnh = hai mép | `maxWidth: 0` → `HTKT_GT_Heduong` |
+| `DUONG_DIEN`, `block-kihieu` | ký hiệu cột điện 2 m, không phải tuyến điện (lần đầu làm Lưu Nghiệp Anh đọc thành 2.025 "đường dây") | `NEN_Diahinh_Cotdien` |
+| `H`, `VE`, `tram bien ap`, `TRAM BIEN AP LUOI TREN COT`, `DAT_XD_Congcong` **màu đỏ trên bản cấp điện** | mảnh của ký hiệu trạm biến áp | `KYHIEU_Congtrinh_Trambienap` + `point: HTKT_CD_Trambienap` |
+| `HT_Nuoc THAI_Ho ga` | chữ "L.…D…-i=…", gạch chân và mũi tên hướng chảy của nhãn cống | chữ → `HTKT_TN_Ghichu`, nét/hatch → `KYHIEU_Congtrinh_Huongthoatnuoc` |
+| `HT_Nuoc mua_Ho ga` | hố ga: mỗi ký hiệu có 2 hatch nửa ô → đếm đôi | `KYHIEU_Congtrinh_Hoga` + `point: HTKT_TN_Hoga_Nuocmua`, `gap: 0.3` |
+| `Thoat nuoc` (Tập Sơn) | cống nước **thải** theo chú giải (tên layer không nói) | `HTKT_TN_Tuyen_Nuocthai` |
+| đoạn 11–22 m cuối tuyến cống mưa, cạnh chữ "MIỆNG XẢ D…" | miệng xả | `KYHIEU_Congtrinh_Miengxa` + `point: HTKT_TN_Miengxa_Nuocmua` → `CongTrinhCBKT_P` "Miệng xả" |
+| `QH-TT` màu `#00cc99` | ký hiệu bưu điện vẽ trên layer cáp | `ifColor` + `point: HTKT_TTLL_Buudien`, `gap: 10` |
+| `8`, `14`, `32`, `Level 10/35/40` | ký hiệu khảo sát bị rã, đoạn DGN lẻ | bỏ |
+
+- **Đọc chú giải của từng bản đồ trước khi tin tên layer**: loại nước (mưa / thải), hiện hữu / xây mới, tim / mép đường đều chỉ có ở chú giải.
+- **Xref hiện trạng nằm dưới bản quy hoạch** (`XR_hientrang…`, `Xr_Khao sat…`): cleaner giữ nó làm nền `NEN_Hientrang_*` ở bản quy hoạch và ghi riêng một bản đồ `HT_Hien trang tu xref_TT16.dxf` để `HienTrang.gdb` có dữ liệu.
+- **Hồ sơ mới không gửi lại bản hiện trạng**: dùng lại DXF hiện trạng đã sạch của lần trước (cùng ranh), sửa tên layer theo bài học mới, và nói rõ với người dùng.

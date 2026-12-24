@@ -16,7 +16,7 @@ export interface Tt16SchemaField {
   domain?: string;
   /** Every feature must have a value (reported as an error, like the 6 fields of the circular). */
   required?: boolean;
-  /** Name of the field in the Vĩnh Long template: still read from a source geodatabase. */
+  /** Another name real geodatabases use for the field (an older template): still read from a source geodatabase. */
   formerly?: string;
 }
 
@@ -52,6 +52,8 @@ export interface Tt16Schema {
  * (read from its error report, Ngũ Lạc 12/2026; the newer template itself is not available):
  *   - RanhGioiQuyHoach_A: "diaDiemQH" is now "diaDiem" and must be filled in;
  *   - ChucNangSuDungDat_A of QuyHoach has "kyHieuOQH" (ký hiệu ô quy hoạch).
+ * And "caoDo" (DiemDoCao_P, DuongDongMuc_L, MocGioiQuyHoach_P) is "doCao" in the geodatabases offices made before the
+ * template (Nhị Long, Hàm Giang): without the old name every elevation was dropped as an extra field.
  */
 export function newerTemplate(s: Tt16Schema): Tt16Schema {
   const fieldsOf = (db: string, c: Tt16SchemaClass): Tt16SchemaField[] => {
@@ -59,7 +61,7 @@ export function newerTemplate(s: Tt16Schema): Tt16Schema {
       return c.fields.map((f) => (f.name === 'diaDiemQH' ? { ...f, name: 'diaDiem', required: true, formerly: 'diaDiemQH' } : f));
     if (c.name === 'ChucNangSuDungDat_A' && db === 'QuyHoach' && !c.fields.some((f) => f.name === 'kyHieuOQH'))
       return c.fields.flatMap((f) => (f.name === 'kyHieuLoDat' ? [{ name: 'kyHieuOQH', alias: 'Ký hiệu ô quy hoạch', type: 'string' as const, length: 50 }, f] : [f]));
-    return c.fields;
+    return c.fields.map((f) => (f.name === 'caoDo' ? { ...f, formerly: 'doCao' } : f));
   };
   return {
     ...s,

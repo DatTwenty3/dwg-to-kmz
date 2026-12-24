@@ -5,9 +5,9 @@
 // After the report, the geometries are decoded and sent as a WGS84 document for the map next to the report.
 import type { CadDocument } from '@/lib/cad/types';
 import { gdbEntriesFromZip, runCheck, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
-import { collectGdbs } from '@/lib/gdb/catalog';
+import { collectGdbs, readCatalog } from '@/lib/gdb/catalog';
 import { gdbToCad } from '@/lib/gdb/toCad';
-import { applyTopologyAudit, auditGdbs } from '@/lib/gdb/topologyCheck';
+import { applyTopologyAudit, auditGdbs, findTwinConflicts, type TwinConflict } from '@/lib/gdb/topologyCheck';
 import { WGS84_PROJ4 } from '@/lib/geo/crs';
 import { transformDocument } from '@/lib/geo/transform';
 
@@ -20,6 +20,8 @@ export type GdbWorkerResponse =
   | { type: 'map'; doc: CadDocument | null; error?: string }
   /** The report again with the topology findings (measured after the map: it takes a few seconds on a big HoSoGIS). */
   | { type: 'topology'; report: SubmissionReport | null; checked: string[]; error?: string }
+  /** Regions with two land uses, for the choice in "Chuẩn hóa TT16" (after the topology). */
+  | { type: 'twins'; conflicts: TwinConflict[] }
   | { type: 'error'; message: string };
 
 const post = (m: GdbWorkerResponse) => self.postMessage(m);
@@ -71,6 +73,16 @@ self.onmessage = async (ev: MessageEvent<GdbWorkerRequest>) => {
       } catch (e) {
         post({ type: 'topology', report: null, checked: [], error: e instanceof Error ? e.message : String(e) });
       }
+      const conflicts: TwinConflict[] = [];
+      try {
+        const db = new Map(report.gdbs.map((g) => [g.dir, g.database]));
+        const gdbs = [];
+        for (const g of collectGdbs(entries).gdbs) gdbs.push({ db: db.get(g.dir) ?? g.name.replace(/\.gdb$/i, ''), catalog: await readCatalog(g) });
+        conflicts.push(...(await findTwinConflicts(gdbs)));
+      } catch {
+        // The normalisation reads the files again and says what is wrong; without the list its fixed rule decides.
+      }
+      post({ type: 'twins', conflicts });
     }
   } catch (e) {
     post({ type: 'error', message: e instanceof Error ? e.message : String(e) });

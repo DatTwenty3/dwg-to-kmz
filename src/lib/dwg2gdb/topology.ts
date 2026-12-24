@@ -12,12 +12,12 @@
 //     (lines of different phanLoai sharing an edge — a road edge that is a river bank — are both right and stay);
 //   - line ends stop on the line they meet: an end within 1 m of another line of the class is snapped onto it, an end running
 //     less than 1 m past a line it crosses is cut back to it.
-import polygonClipping from 'polygon-clipping';
+import polygonClipping from '../vendor/polygonClipping';
 import type { Vec2 } from '@/lib/cad/types';
 import type { GisFeature } from './features';
 import { multiArea } from './overlap';
 import { isRoadLand, missingRoadLand, ROAD_LAND, ROAD_LAND_NOTE } from './roadLand';
-import { TT16_XY } from '@/lib/gdb/tt16Schema';
+import { TT16_SCHEMA, TT16_XY } from '@/lib/gdb/tt16Schema';
 
 type Pt = number[];
 type Ring = Pt[];
@@ -313,12 +313,71 @@ interface Seg {
   k: number;
 }
 
+/** Grid cell → map key. A number, not "i,j": looking up cells is what the fix does most (two far-apart cells sharing a
+ *  key would only add candidates, every use checks the distance itself). */
+const cellKey = (i: number, j: number) => i * 67_108_864 + j;
+
+/** A ring cut to a box (Sutherland–Hodgman): its coordinates inside stay as they are. */
+function ringInBox(r: Ring, [x0, y0, x1, y1]: Box): Ring {
+  let pts = r.slice(0, -1);
+  for (const [axis, at, sign] of [
+    [0, x0, 1],
+    [0, x1, -1],
+    [1, y0, 1],
+    [1, y1, -1],
+  ] as const) {
+    const inside = (p: Pt) => (p[axis] - at) * sign >= 0;
+    const out: Ring = [];
+    pts.forEach((b, k) => {
+      const a = pts[(k + pts.length - 1) % pts.length];
+      if (inside(a) !== inside(b)) {
+        const t = (at - a[axis]) / (b[axis] - a[axis]);
+        const q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        q[axis] = at;
+        out.push(q);
+      }
+      if (inside(b)) out.push(b);
+    });
+    pts = out;
+    if (pts.length < 3) return [];
+  }
+  return [...pts, pts[0]];
+}
+
+/** The part of the polygons in a box, their coordinates inside unchanged (parts joined along the box's edge are the
+ *  clipping's to sort out: make the result valid, or clip it to something inside the box). */
+export const cutToBox = (m: Multi, box: Box): Multi =>
+  m
+    .map((p) => p.map((r) => ringInBox(r, box)))
+    .filter((p) => p[0].length)
+    .map((p) => p.filter((r) => r.length));
+
+/** From this size on a trial union is made with the part of the polygons round the ring only. */
+const LOCAL_FROM = 400;
+
+/**
+ * Whether `piece` becomes one with a polygon of `m` (their union has no more parts than `m`). Asked for every gap and
+ * sliver: with road land — one polygon of 20 000 vertices — the union of the whole took minutes, so a big `m` is cut to
+ * the surroundings of the piece first (1 m round it; the coordinates there do not change).
+ */
+function joinsInto(m: Multi, piece: Poly): boolean {
+  let base = m;
+  if (m.reduce((t, p) => t + p.reduce((u, r) => u + r.length, 0), 0) > LOCAL_FROM) {
+    const b = boxOf(piece[0]);
+    const win: Box = [b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1];
+    const v = attempt('union', cutToBox(m, win), []);
+    if (v) base = cleanMulti(v);
+  }
+  const u = attempt('union', base, [[piece]]);
+  return !!u && cleanMulti(u).length <= base.length;
+}
+
 export class SegIndex {
-  private cells = new Map<string, Seg[]>();
+  private cells = new Map<number, Seg[]>();
   /** Segments over too many cells (a stray far-away vertex): looked at by every query. */
   private wide: Seg[] = [];
   constructor(private size: number) {}
-  private key = (i: number, j: number) => `${i},${j}`;
+  private key = cellKey;
   add(s: Seg) {
     const [x0, y0, x1, y1] = boxOf([s.a, s.b]);
     const cells = (Math.floor(x1 / this.size) - Math.floor(x0 / this.size) + 1) * (Math.floor(y1 / this.size) - Math.floor(y0 / this.size) + 1);
@@ -373,6 +432,8 @@ class Area {
       }
     return inside;
   }
+  /** No edge within 1 cm of the box. */
+  clear = (b: Box) => !this.index.near(b, 0.01).some((s) => overlaps(boxOf([s.a, s.b]), b, 0.01));
   onEdge(p: Pt, tol: number): boolean {
     return this.index.near([p[0], p[1], p[0], p[1]], tol).some((s) => toSegment(p, s.a, s.b).d <= tol);
   }
@@ -432,6 +493,9 @@ function isBoundaryCopy(m: Multi, area: Area): boolean {
 }
 
 function polygonInside(m: Multi, area: Area): boolean {
+  if (!m.length) return true;
+  // No edge of the area anywhere near: the whole polygon is on one side of it.
+  if (area.clear(multiBox(m))) return area.contains(m[0][0][0]);
   for (const p of m)
     for (const r of p) {
       for (const v of r) if (!area.keeps(v)) return false;
@@ -496,9 +560,106 @@ export function union(list: Multi[]): Multi | null {
 }
 
 /** Overlaps resolved: from the smallest polygon up, each is cut by the (final) smaller ones it overlaps. */
-function cutOverlaps(features: GisFeature[], only?: Set<number>): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
+/** Two areas of different phanLoai are the same region drawn twice from this share of the bigger one in common. */
+const TWIN_SHARE = 0.95;
+
+/** One region of a class drawn twice with two different phanLoai. */
+export interface TwinPair {
+  keep: GisFeature;
+  drop: GisFeature;
+  m2: number;
+}
+/** Which of two phanLoai of one class stays where both cover the same region; null = the fixed rule decides. */
+export type TwinChoice = (cls: string, a: string, b: string) => string | null;
+
+const kindOf = (f: GisFeature) => f.phanLoai ?? '';
+
+/**
+ * Regions drawn twice with two phanLoai (Nhị Long: 38 parcels both "Đất công cộng" and "Đất ở"). "The smaller one wins"
+ * says nothing there — it was the row order. What stays: the user's choice for the two kinds, else a rule of its own:
+ * the better evidence (a hatch over an outline), a kind over none, any land over road land (a road is no parcel:
+ * roadCopies), the kind covering less of the class (a cemetery over the housing around it), then the name.
+ * Returns the pairs and, per feature, the features cut before it (`cutOverlaps`): the kept one takes the region.
+ */
+export function coincidentAreas(features: GisFeature[], choose?: (a: string, b: string) => string | null): TwinPair[] {
+  const total = new Map<string, number>();
+  const items = features.map((f, i) => {
+    const m = geomOf(f);
+    const area = multiArea(m);
+    total.set(kindOf(f), (total.get(kindOf(f)) ?? 0) + area);
+    return { f, i, m, area, box: multiBox(m) };
+  });
+  if (total.size < 2) return [];
+  items.sort((a, b) => a.area - b.area);
+  const boxShare = (p: number[], q: number[]) => {
+    const w = Math.min(p[2], q[2]) - Math.max(p[0], q[0]);
+    const h = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
+    return w <= 0 || h <= 0 ? 0 : (w * h) / Math.max((p[2] - p[0]) * (p[3] - p[1]), (q[2] - q[0]) * (q[3] - q[1]));
+  };
+  const out: TwinPair[] = [];
+  for (let x = 0; x < items.length; x++) {
+    const a = items[x];
+    if (a.area < SLIVER_M2) continue;
+    for (let y = x + 1; y < items.length && a.area >= TWIN_SHARE * items[y].area; y++) {
+      const b = items[y];
+      if (kindOf(a.f) === kindOf(b.f)) continue;
+      const near = boxShare(a.box, b.box);
+      if (near < 0.8) continue;
+      const r = attempt('intersection', a.m, [b.m]);
+      // (Edges too close together to clip are the edges of twins: the boxes tell.)
+      const m2 = r ? multiArea(r) : near > 0.98 ? a.area : 0;
+      if (m2 < TWIN_SHARE * b.area) continue;
+      const first = prefers(a.f, b.f, total, choose);
+      out.push({ keep: first ? a.f : b.f, drop: first ? b.f : a.f, m2 });
+    }
+  }
+  return out;
+}
+
+/** Whether kind a stays over kind b (see coincidentAreas). */
+function prefers(fa: GisFeature, fb: GisFeature, total: Map<string, number>, choose?: (a: string, b: string) => string | null): boolean {
+  const [a, b] = [kindOf(fa), kindOf(fb)];
+  const chosen = choose?.(a, b);
+  if (chosen === a || chosen === b) return chosen === a;
+  if ((fa.evidence ?? 0) !== (fb.evidence ?? 0)) return (fa.evidence ?? 0) > (fb.evidence ?? 0);
+  if (!a || !b) return !!a;
+  if (isRoadLand(a) !== isRoadLand(b)) return isRoadLand(b);
+  const d = total.get(a)! - total.get(b)!;
+  return Math.abs(d) > 1 ? d < 0 : a < b;
+}
+
+/** Processing order of cutOverlaps: smaller first, but of twins the one kept (chains of twins: the one losing least first). */
+function cutOrder<T extends { i: number; area: number; box: number[] }>(items: T[], features: GisFeature[], twins: readonly TwinPair[]): T[] {
+  const order = items.slice().sort((a, b) => a.area - b.area || a.box[0] - b.box[0] || a.box[1] - b.box[1] || (kindOf(features[a.i]) < kindOf(features[b.i]) ? -1 : kindOf(features[a.i]) > kindOf(features[b.i]) ? 1 : a.i - b.i));
+  if (!twins.length) return order;
+  const at = new Map(features.map((f, i) => [f, i]));
+  const group = new Map<number, number>();
+  const root = (i: number): number => {
+    const p = group.get(i) ?? i;
+    return p === i ? i : root(p);
+  };
+  const lost = new Map<number, number>();
+  for (const t of twins) {
+    const [k, d] = [at.get(t.keep), at.get(t.drop)];
+    if (k === undefined || d === undefined) continue;
+    group.set(root(k), root(d));
+    lost.set(k, lost.get(k) ?? 0);
+    lost.set(d, (lost.get(d) ?? 0) + 1);
+  }
+  // The members of a group trade places among themselves: the others keep theirs.
+  const places = new Map<number, number[]>();
+  order.forEach((t, p) => lost.has(t.i) && places.set(root(t.i), [...(places.get(root(t.i)) ?? []), p]));
+  const out = order.slice();
+  for (const ps of places.values()) {
+    const members = ps.map((p) => order[p]).sort((a, b) => lost.get(a.i)! - lost.get(b.i)! || a.area - b.area);
+    ps.forEach((p, n) => (out[p] = members[n]));
+  }
+  return out;
+}
+
+function cutOverlaps(features: GisFeature[], only?: Set<number>, twins: readonly TwinPair[] = []): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
   const items = features.map((f, i) => ({ i, m: geomOf(f), area: multiArea(geomOf(f)), box: multiBox(geomOf(f)) }));
-  const order = items.slice().sort((a, b) => a.area - b.area || a.i - b.i);
+  const order = cutOrder(items, features, twins);
   const index = new SegIndex(cellFor(boxOf(items.flatMap((t) => [[t.box[0], t.box[1]], [t.box[2], t.box[3]]])), items.length));
   const final = new Map<number, (typeof items)[number]>();
   let cut = 0;
@@ -634,28 +795,14 @@ function fillGaps(features: GisFeature[], keepOut: Multi[] = []): { features: Gi
   const holes = whole.flatMap((p) => p.slice(1)).filter((h) => isGap(h) && !underRoad(h, keepOut));
   if (!holes.length) return { features, filled: 0, failed: false };
   const geoms = features.map(geomOf);
-  const boxes = geoms.map(multiBox);
+  const edges = holes.length ? edgeIndex(geoms) : null!;
   const take = new Map<number, Ring[]>();
   for (const hole of holes) {
-    const hb = boxOf(hole);
-    const cands: { i: number; shared: number }[] = [];
-    geoms.forEach((m, i) => {
-      if (!boxesMeet(boxes[i], hb, 0.01)) return;
-      const rings = m.flat();
-      let shared = 0;
-      for (let k = 1; k < hole.length; k++) {
-        const mid = [(hole[k - 1][0] + hole[k][0]) / 2, (hole[k - 1][1] + hole[k][1]) / 2];
-        if (rings.some((r) => r.some((_, j) => j > 0 && toSegment(mid, r[j - 1], r[j]).d <= 0.01))) shared += dist(hole[k - 1], hole[k]);
-      }
-      if (shared > 0) cands.push({ i, shared });
-    });
-    cands.sort((a, b) => b.shared - a.shared);
+    const cands = [...sharedWith(hole, edges)].map(([i, shared]) => ({ i, shared }));
+    cands.sort((a, b) => b.shared - a.shared || a.i - b.i);
     // The neighbour sharing the longest edge — among those the gap really joins: lying a hair off an edge without a
     // vertex there it would come out as a part of its own (Đôn Châu: a 0,29 m² triangle, split off again on writing).
-    const joins = (i: number) => {
-      const u = attempt('union', geoms[i], [[[hole]]]);
-      return !!u && cleanMulti(u).length <= geoms[i].length;
-    };
+    const joins = (i: number) => joinsInto(geoms[i], [hole]);
     const best = cands.find((c) => joins(c.i))?.i ?? cands[0]?.i ?? -1;
     if (best >= 0) (take.get(best) ?? take.set(best, []).get(best)!).push(hole);
   }
@@ -686,47 +833,46 @@ export function isSliver(p: Poly): boolean {
   return per > 0 && (2 * a) / per < SLIVER_WIDTH_M && (4 * Math.PI * a) / (per * per) < SLIVER_COMPACTNESS;
 }
 
-/** Length of the outer ring of `p` lying on (within 1 cm of) the rings of `m`. */
-function sharedLength(p: Poly, m: Multi): number {
-  const rings = m.flat();
-  const r = p[0];
-  let shared = 0;
-  for (let k = 1; k < r.length; k++) {
-    const mid = [(r[k - 1][0] + r[k][0]) / 2, (r[k - 1][1] + r[k][1]) / 2];
-    if (rings.some((x) => x.some((_, j) => j > 0 && toSegment(mid, x[j - 1], x[j]).d <= 0.01))) shared += dist(r[k - 1], r[k]);
+/** Every edge of the features' polygons, by feature (owner) and polygon (part). */
+function edgeIndex(geoms: Multi[]): SegIndex {
+  const rings = geoms.flatMap((m) => m.flat());
+  const index = new SegIndex(cellFor(linesBox(rings), rings.reduce((t, r) => t + r.length, 0) / 4));
+  geoms.forEach((m, owner) => m.forEach((p, part) => p.forEach((r) => r.forEach((q, k) => k && index.add({ a: r[k - 1], b: q, owner, part, k })))));
+  return index;
+}
+
+/** For each feature with an edge along the ring (within 1 cm of the middle of the ring's edges): the length in common. */
+function sharedWith(ring: Ring, edges: SegIndex, self?: { owner: number; part: number }): Map<number, number> {
+  const out = new Map<number, number>();
+  for (let k = 1; k < ring.length; k++) {
+    const mid = [(ring[k - 1][0] + ring[k][0]) / 2, (ring[k - 1][1] + ring[k][1]) / 2];
+    const at = new Set<number>();
+    for (const s of edges.near([mid[0], mid[1], mid[0], mid[1]], 0.01))
+      if (!at.has(s.owner) && !(self && s.owner === self.owner && s.part === self.part) && toSegment(mid, s.a, s.b).d <= 0.01) at.add(s.owner);
+    for (const i of at) out.set(i, (out.get(i) ?? 0) + dist(ring[k - 1], ring[k]));
   }
-  return shared;
+  return out;
 }
 
 /** The slivers of a class and the feature each would go to (the one sharing the longest edge), -1 when none touches. */
 function sliverTargets(features: GisFeature[]): { owner: number; part: number; to: number }[] {
   const geoms = features.map(geomOf);
-  const boxes = geoms.map(multiBox);
+  let edges: SegIndex | null = null;
   const out: { owner: number; part: number; to: number }[] = [];
   geoms.forEach((m, owner) =>
     m.forEach((p, part) => {
       if (!isSliver(p)) return;
-      const pb = boxOf(p[0]);
       let to = -1;
       let best = 0;
-      geoms.forEach((o, i) => {
-        if (!boxesMeet(boxes[i], pb, 0.01)) return;
-        // Another feature, or another part of its own (not the sliver itself).
-        const others = i === owner ? o.filter((_, q) => q !== part) : o;
-        if (!others.length) return;
-        const l = sharedLength(p, others);
+      // Another feature, or another part of its own (not the sliver itself).
+      for (const [i, l] of [...sharedWith(p[0], (edges ??= edgeIndex(geoms)), { owner, part })].sort((x, y) => x[0] - y[0]))
         if (l > best) {
           best = l;
           to = i;
         }
-      });
       // Only a neighbour it really joins (the union one piece more, not one part more): a strip touching at a point or
       // a hair away would come back as a part of its own, split off again — the steps must not undo each other.
-      if (to >= 0) {
-        const into = to === owner ? m.filter((_, q) => q !== part) : geoms[to];
-        const u = attempt('union', into, [[p]]);
-        if (!u || cleanMulti(u).length > into.length) to = -1;
-      }
+      if (to >= 0 && !joinsInto(to === owner ? m.filter((_, q) => q !== part) : geoms[to], p)) to = -1;
       out.push({ owner, part, to });
     }),
   );
@@ -1016,8 +1162,7 @@ function dropJags(features: GisFeature[], kind: 'A' | 'L'): { features: GisFeatu
 function integrateAreas(features: GisFeature[], tol: number): { features: GisFeature[]; changed: number } {
   const geoms = features.map(geomOf);
   const cell = tol * 2;
-  const cells = new Map<string, Pt[]>();
-  const ck = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  const cells = new Map<number, Pt[]>();
   const rep = new Map<string, Pt>();
   const exact = (p: Pt) => `${p[0]},${p[1]}`;
   let changed = 0;
@@ -1035,7 +1180,7 @@ function integrateAreas(features: GisFeature[], tol: number): { features: GisFea
           const cy = Math.floor(v[1] / cell);
           for (let dx = -1; dx <= 1; dx++)
             for (let dy = -1; dy <= 1; dy++)
-              for (const q of cells.get(`${cx + dx},${cy + dy}`) ?? []) {
+              for (const q of cells.get(cellKey(cx + dx, cy + dy)) ?? []) {
                 const d = dist(q, v);
                 if (d <= tol && d < bd) {
                   bd = d;
@@ -1047,7 +1192,7 @@ function integrateAreas(features: GisFeature[], tol: number): { features: GisFea
             continue;
           }
           rep.set(k, v);
-          const key = ck(v[0], v[1]);
+          const key = cellKey(cx, cy);
           (cells.get(key) ?? cells.set(key, []).get(key)!).push(v);
         }
   const touched = new Set<number>();
@@ -1069,7 +1214,16 @@ function integrateAreas(features: GisFeature[], tol: number): { features: GisFea
   const rings = snapped.flatMap((m, owner) => m.flatMap((p, part) => p.map((r, ri) => ({ r, owner, id: `${owner}:${part}:${ri}` }))));
   const all = rings.map((x) => x.r);
   if (all.length) {
-    const index = new SegIndex(cellFor(linesBox(all), all.reduce((t, l) => t + l.length, 0) / 4));
+    // Cells of about three edges: with 10 m ones every vertex of a surveyed tree (0,2 m edges) meets a whole grove.
+    const n = all.reduce((t, l) => t + l.length - 1, 0);
+    const edge = all.reduce((t, l) => t + ringLength(l), 0) / Math.max(1, n);
+    const coarse = cellFor(linesBox(all), n / 4);
+    let size = Math.min(coarse, Math.max(1, 3 * edge));
+    // Larger again while the long edges of the class would fill too many cells.
+    const span = (p: Pt, q: Pt, c: number) => (Math.abs(q[0] - p[0]) / c + 1) * (Math.abs(q[1] - p[1]) / c + 1);
+    const filled = (c: number) => all.reduce((t, l) => t + l.reduce((u, p, k) => u + (k ? span(l[k - 1], p, c) : 0), 0), 0);
+    while (size < coarse && filled(size) > 6 * n) size = Math.min(coarse, size * 2);
+    const index = new SegIndex(size);
     rings.forEach((x, ri) => x.r.forEach((p, k) => k && index.add({ a: x.r[k - 1], b: p, owner: ri, part: 0, k })));
     const insert = new Map<number, Map<number, { t: number; v: Pt }[]>>();
     const seen = new Set<Pt>();
@@ -1595,7 +1749,10 @@ export interface TopologyStats {
   /** Road land the drawing leaves unhatched, added to the land use: polygons, m², geodatabases it could not be computed for. */
   roadLand: number;
   roadLandM2: number;
-  roadLandFailed: number;
+  /** Geodatabases whose road land could not (all) be computed; m2 = the gaps left open for it, null = all of it. */
+  roadLandFailed: { db?: string; m2: number | null }[];
+  /** Regions drawn twice with two different phanLoai: which stayed (coincidentAreas). */
+  twins: (TwinPair & { cls: string })[];
 }
 
 const BOUNDARY_CLASSES = /^RanhGioiQuyHoach_/;
@@ -1606,6 +1763,10 @@ const ROAD_AREA_CLASS = /^MangLuoiGiaoThong\w*_A$/i;
 const ROAD_OVERLAP_M2 = 1;
 /** Classes whose features are administrative regions or their limits: the boundary may well be one of them. */
 const TERRITORY_CLASSES = /diaphan|hanhchinh|diagioi|ranhgioi/i;
+const TEMPLATE_CLASSES = new Set(Object.values(TT16_SCHEMA.databases).flatMap((ds) => ds.flatMap((d) => d.classes.map((c) => c.name.toLowerCase()))));
+/** One feature per polygon, for the classes of the template (what the checker looks at). A class of the office's own
+ *  keeps its features whole: a surveyed tree drawn as four circles (Hàm Giang PhuBeMat_A, 32 670 features) is one. */
+const splitsParts = (cls: string) => !TERRITORY_CLASSES.test(cls) && TEMPLATE_CLASSES.has(cls.toLowerCase());
 
 /** The planning area: the biggest polygon written as RanhGioiQuyHoach_A, else the detected boundary. */
 export function planningArea(classes: readonly TopologyClass[], boundary: Vec2[] | null): Multi | null {
@@ -1627,8 +1788,8 @@ export function planningArea(classes: readonly TopologyClass[], boundary: Vec2[]
 }
 
 /** Makes the classes right as written above (in place); returns what was done. `area0` (if given) is the planning area. */
-export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, area0?: Multi | null): TopologyStats {
-  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0, roadLand: 0, roadLandM2: 0, roadLandFailed: 0 };
+export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, area0?: Multi | null, choose?: TwinChoice): TopologyStats {
+  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0, roadLand: 0, roadLandM2: 0, roadLandFailed: [], twins: [] };
   // `area0`: the planning area as a whole (parts, holes) — the one the check after writing measures with.
   const ranh = area0 !== undefined ? area0 : planningArea(classes, boundary);
   const area = ranh ? new Area(ranh) : null;
@@ -1685,9 +1846,10 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
       // The roads the drawing leaves unhatched are land too (roadLand.ts).
       if (area && fs.length && fs.length <= MAX_UNION && LAND_USE_CLASS.test(c.cls)) {
         const lines = (cls: RegExp) => classes.filter((x) => x.db === c.db && cls.test(x.cls)).flatMap((x) => x.features.filter((f) => f.geometry.type === 'MultiLineString').flatMap(linesOf));
-        const m = missingRoadLand(fs.map(geomOf), area.multi, roads, lines(/^MangLuoiGiaoThongDuongBo_L$/i), lines(/^ChiGioiDuongDo_L$/i));
-        if (!m) st.roadLandFailed++;
-        else if (m.length) {
+        const r = missingRoadLand(fs.map(geomOf), area.multi, roads, lines(/^MangLuoiGiaoThongDuongBo_L$/i), lines(/^ChiGioiDuongDo_L$/i));
+        const m = r?.m ?? [];
+        if (!r || r.lostM2 > GAP_MAX_M2) st.roadLandFailed.push({ db: c.db, m2: r ? r.lostM2 : null });
+        if (m.length) {
           const name = fs.find((f) => isRoadLand(f.phanLoai))?.phanLoai ?? ROAD_LAND;
           for (const p of m) fs.push({ geometry: { type: 'MultiPolygon', coordinates: [p] }, tenDoiTuong: null, phanLoai: name, landUse: ROAD_LAND, ghiChu: ROAD_LAND_NOTE });
           st.roadLand += m.length;
@@ -1699,8 +1861,16 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
       for (let round = 0; round < 3 && !isRanh; round++) {
         let changed = 0;
         if (fs.length > 1 && fs.length <= MAX_CUT) {
-          const r = cutOverlaps(fs);
+          // (In the first round only: what is kept has cut the other away.)
+          const twins = round ? [] : coincidentAreas(fs, choose && ((a, b) => choose(c.cls, a, b)));
+          for (const t of twins) st.twins.push({ ...t, cls: c.cls });
+          const r = cutOverlaps(fs, undefined, twins);
           fs = r.features;
+          // A twin gone altogether is one more source of the one kept: removed on the map, it does not come up in its place.
+          if (twins.length) {
+            const left = new Set(fs.map((f) => f.refs));
+            for (const t of twins) if (t.drop.refs && t.keep.refs && t.drop.refs !== t.keep.refs && !left.has(t.drop.refs)) t.keep.refs.push(...t.drop.refs);
+          }
           st.overlapsCut += r.cut;
           st.overlapsDropped += r.dropped;
           st.failed += r.failed;
@@ -1727,7 +1897,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
           fs = sv.features;
           st.slivers += sv.merged + sv.dropped;
           changed += sv.merged + sv.dropped;
-          if (!TERRITORY_CLASSES.test(c.cls)) {
+          if (splitsParts(c.cls)) {
             const ex = explodeParts(fs);
             fs = ex.features;
             st.partsSplit += ex.split;
@@ -1764,7 +1934,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         if (round === 0 || changed) {
           fs = onGridAll(fs).filter((f) => geomOf(f).length);
           // The grid can split a ring touching itself into parts: another round explodes them.
-          if (!isRanh && !TERRITORY_CLASSES.test(c.cls)) changed += fs.filter((f) => geomOf(f).length > 1).length;
+          if (!isRanh && splitsParts(c.cls)) changed += fs.filter((f) => geomOf(f).length > 1).length;
         }
         // On the grid a hairline crack can close and leave a gap that was open to the outside before.
         if (!isRanh && fs.length && fs.length <= MAX_UNION) {
@@ -1782,7 +1952,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
       if (!isRanh) {
         let tail = fs;
         const split = () => {
-          if (TERRITORY_CLASSES.test(c.cls)) return;
+          if (!splitsParts(c.cls)) return;
           const ex = explodeParts(tail);
           st.partsSplit += ex.split;
           tail = ex.features;
@@ -1862,8 +2032,42 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
   return st;
 }
 
+/** Twins by class and pair of kinds, the biggest areas first. `regions` / `m2`: places, counted once where one of the two is
+ *  in the table twice (Nhị Long: every parcel of a kind written two times). */
+export function twinGroups<T extends TwinPair & { cls: string }>(twins: readonly T[]): { cls: string; keep: string; drop: string; regions: number; m2: number; pairs: T[] }[] {
+  const by = new Map<string, { cls: string; keep: string; drop: string; regions: number; m2: number; pairs: T[] }>();
+  for (const t of twins) {
+    const [keep, drop] = [kindOf(t.keep), kindOf(t.drop)];
+    const k = JSON.stringify([t.cls, keep, drop]);
+    const g = by.get(k) ?? { cls: t.cls, keep, drop, regions: 0, m2: 0, pairs: [] };
+    g.pairs.push(t);
+    by.set(k, g);
+  }
+  for (const g of by.values()) {
+    const once = (side: 'keep' | 'drop') => {
+      const m = new Map<GisFeature, number>();
+      for (const p of g.pairs) m.set(p[side], Math.max(m.get(p[side]) ?? 0, p.m2));
+      return { n: m.size, m2: [...m.values()].reduce((t, v) => t + v, 0) };
+    };
+    const [k, d] = [once('keep'), once('drop')];
+    g.regions = Math.min(k.n, d.n);
+    g.m2 = Math.min(k.m2, d.m2);
+  }
+  return [...by.values()].sort((a, b) => b.m2 - a.m2);
+}
+
+const kindName = (k: string) => (k ? `"${k}"` : 'vùng chưa ghi phanLoai');
+/** `idOf`: the OBJECTID of a feature, when it has one. */
+export function twinNotes(twins: readonly (TwinPair & { cls: string })[], idOf?: (f: GisFeature) => unknown): string[] {
+  return twinGroups(twins).map((g) => {
+    const ids = idOf ? g.pairs.map((p) => [idOf(p.keep), idOf(p.drop)]).filter(([a, b]) => a != null && b != null) : [];
+    const ha = (g.m2 / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+    return `${g.cls}: ${g.regions} chỗ có hai vùng trùng khít khác loại (${ha} ha) — giữ ${kindName(g.keep)}, bỏ ${kindName(g.drop)}${ids.length ? ` (OBJECTID giữ/bỏ: ${ids.slice(0, 5).map(([a, b]) => `${a}/${b}`).join(', ')}${ids.length > 5 ? '…' : ''})` : ''}`;
+  });
+}
+
 /** One line per kind of change, for the export notes. */
-export function topologyNotes(s: TopologyStats): string[] {
+export function topologyNotes(s: TopologyStats, idOf?: (f: GisFeature) => unknown): string[] {
   const n: string[] = [];
   if (s.boundaryCopies) n.push(`Bỏ ${s.boundaryCopies} vùng trùng ranh quy hoạch (đường ranh vẽ trên layer đất / lớp khác, không phải một thửa)`);
   if (s.failed) n.push(`${s.failed} phép cắt/khoét không tính được (đường biên quá sát nhau) — các vùng đó giữ nguyên, kiểm tra bằng scripts/gdb-topology.py`);
@@ -1872,6 +2076,7 @@ export function topologyNotes(s: TopologyStats): string[] {
   if (s.clipped || s.outside) n.push(`Cắt theo ranh quy hoạch: ${s.clipped} đối tượng vắt qua ranh bị cắt, ${s.outside} đối tượng nằm ngoài ranh bị bỏ`);
   if (s.overlapsCut || s.overlapsDropped)
     n.push(`Khoét ${s.overlapsCut} vùng bị vùng nhỏ hơn chồng lên (vùng nhỏ giữ nguyên)${s.overlapsDropped ? `, bỏ ${s.overlapsDropped} vùng bị che hoàn toàn` : ''}`);
+  n.push(...twinNotes(s.twins, idOf));
   if (s.gaps) n.push(`Lấp ${s.gaps} khe hở nhỏ giữa các vùng (gộp vào vùng chung cạnh dài nhất)`);
   if (s.linesTrimmed || s.linesDropped) n.push(`Bỏ đoạn trùng giữa các đường cùng loại: ${s.linesTrimmed} đường cắt bớt, ${s.linesDropped} đường trùng hoàn toàn bị bỏ`);
   if (s.snapped || s.cutBack) n.push(`Nối đầu đường: ${s.snapped} đầu hụt (≤ ${SNAP_M} m, lưới hạ tầng ≤ ${NETWORK_SNAP_M} m) kéo tới đường gặp, ${s.cutBack} đầu thừa cắt về điểm giao`);
@@ -1882,7 +2087,8 @@ export function topologyNotes(s: TopologyStats): string[] {
   if (s.jags) n.push(`Gộp / bỏ ${s.jags} đỉnh trùng (< 1 cm) / cạnh ngắn (1–5 cm), chèn đỉnh chung vào biên lô liền kề`);
   if (s.roadCopies) n.push(`Bỏ ${s.roadCopies} vùng mặt đường trùng khít lô đất không phải đất giao thông (layer đặt nhầm tên) — giữ lô đất`);
   if (s.roadLand) n.push(`Thêm ${(s.roadLandM2 / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ha "${ROAD_LAND}" vào ChucNangSuDungDat_A cho phần lòng đường bản vẽ không tô (theo mặt đường, tim đường và chỉ giới đường đỏ) — nên xem lại trên bản đồ`);
-  if (s.roadLandFailed) n.push('Không tính được phần đất giao thông chưa tô (hình học quá phức tạp) — bổ sung bằng tay');
+  for (const f of s.roadLandFailed)
+    n.push(`${f.db ? `${f.db}: ` : ''}${f.m2 === null ? 'Không tính được phần đất giao thông chưa tô' : `Còn khoảng ${(f.m2 / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ha khe hở không tính được có phải đất giao thông không`} (hình học quá phức tạp) — bổ sung bằng tay`);
   if (s.landRoadCut || s.landRoadDropped)
     n.push(`Khoét ${s.landRoadCut} lô đất đè lên vùng mặt đường (MangLuoiGiaoThongDuongBo_A)${s.landRoadDropped ? `, bỏ ${s.landRoadDropped} lô nằm trọn dưới mặt đường` : ''}`);
   return n;
@@ -2030,7 +2236,7 @@ export function auditTopology(classes: readonly TopologyClass[], boundary: Multi
           const r = cutByRoads(fs, roads);
           a.landOverRoad = r.cut + r.dropped;
         }
-        if (!TERRITORY_CLASSES.test(c.cls)) a.multipart = fs.filter((f) => geomOf(f).length > 1).length;
+        if (splitsParts(c.cls)) a.multipart = fs.filter((f) => geomOf(f).length > 1).length;
       }
       a.jags = removableVertices(fs.flatMap((f) => geomOf(f).flatMap((p) => p.map((r) => ({ pts: r, closed: true }))))).size;
     } else if (c.geom === 'L') {

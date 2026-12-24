@@ -40,8 +40,8 @@ export const symbolsOfSection = (n: number): Tt16Symbol[] => TT16_SYMBOLS.filter
 
 const isLandSymbol = (s: Tt16Symbol) => s.kind === 'A' && s.target === 'ChucNangSuDungDat_A' && !!s.landUse;
 
-/** Land uses covered by a wider symbol: Mục 7 (xã) draws every crop but rice as "Đất trồng trọt khác" (reported on 17 areas of Ngũ Lạc). */
-export const WIDER_SYMBOL: Record<string, string> = { 'Đất trồng cây lâu năm': 'Đất trồng trọt khác' };
+/** Land uses covered by a wider symbol: Mục 7 (xã) draws every crop but rice as "Đất trồng trọt khác" (reported on 17 areas of Ngũ Lạc) and has no symbol for culture land (An Trường). */
+export const WIDER_SYMBOL: Record<string, string> = { 'Đất trồng cây lâu năm': 'Đất trồng trọt khác', 'Đất văn hóa': 'Đất công cộng' };
 
 /**
  * phanLoai of a land-use area as hosoquyhoach.gis.vn checks it: the symbol name of Phụ lục I in the Mục the drawing

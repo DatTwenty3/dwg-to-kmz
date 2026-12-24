@@ -133,5 +133,5 @@ export function planStage1(classes: ClassData[], wkt: string, o: Stage1Options =
     started.add(c.db);
     steps.push({ out: c.db, source: key, args, label: `${c.dataset} / ${c.cls}`, features: c.features.length });
   });
-  return { steps, inputs, outputs: [...started], notes: [], schemas: [] };
+  return { steps, inputs, outputs: [...started], notes: [], schemas: [], unreadable: [] };
 }

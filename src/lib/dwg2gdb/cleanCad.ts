@@ -4,6 +4,7 @@
 // the colour (ACI) of its symbol; everything else is dropped with a reason (the cadastral base, survey signs, frames,
 // annotation layers) or kept on a layer of the same family and listed for a look. Pure: documents in, document + report
 // out — the geometry of what stays is not touched.
+import { looseRoadPieces, ROADISH_LAYER } from './looseRoads';
 import type { CadDocument, CadEntity, CadLayer, DashStyle, LineTypeDef, Vec2 } from '@/lib/cad/types';
 import { normalizeHex } from '@/lib/export/color';
 import { foldText, foldVietnamese } from '@/lib/geo/provinces';
@@ -21,7 +22,16 @@ import { symbolsOfSection, type Tt16Symbol } from './tt16Symbols';
 export interface CleanDrawing extends DrawingInput {
   role: RoleId;
   db?: DbName | null;
+  /**
+   * An existing-state survey attached to a planning map (An Trường: "XR_hientrang cty.dwg" under QH05). It is the background
+   * of this map, not its content: everything the rules would keep as data goes to NEN_Hientrang_<layer> (visible, underneath).
+   * Its data goes into a clean map of its own, so it reaches HienTrang.gdb instead of QuyHoach.gdb.
+   */
+  asBase?: boolean;
 }
+
+/** What a background survey still gives the planning map it lies under: the names written on it. */
+const BASE_NAMES = /^(NEN_|BV_Ten_Diadanh$|BV_Chu_Tenkenh$|HTKT_GT_Tenduong$|HTKT_GT_Kyhieutuyen$|KYHIEU_Congtrinh_Bienso$)/;
 
 /**
  * A decision of the person (or the assistant) who looked at the drawings, applied before every built-in rule:
@@ -41,9 +51,34 @@ export interface CleanOverride {
   /** Match only entities of this colour (#rrggbb, case-insensitive): one layer may hold several things told apart by colour
    *  (Hàm Giang: BO_DAT holds the whole survey — grey linework, magenta river banks, a red survey boundary). */
   ifColor?: string;
+  /** Match only objects whose larger side is at most / at least this (metres): the symbols of a layer that also holds the network
+   *  (An Trường QH08: the post offices on the cable layer; QH010: 22 m outlets on the pipe layer). */
+  maxSize?: number;
+  minSize?: number;
+  /** Match only lines drawn at most / at least this wide (metres): one road layer often holds the centre line (wide) and the two
+   *  edges (width 0) — Tập Sơn HTKT_GT_Nongthon: 422 edges and 97 centre lines. */
+  maxWidth?: number;
+  minWidth?: number;
+  /** keep: the matched pieces are the drawing of a symbol; add one POINT per symbol on this layer (the web app reads the point,
+   *  the pieces go to `to`, normally KYHIEU_Congtrinh_…). Pieces within `gap` metres (default 3) are one symbol. */
+  point?: string;
+  gap?: number;
   why?: string;
   /** Flagged ⚠ in the report. */
   look?: boolean;
+}
+
+function matchesSize(o: CleanOverride, e: CadEntity): boolean {
+  if (o.maxWidth !== undefined || o.minWidth !== undefined) {
+    if (e.kind !== 'polyline') return false;
+    const w = e.width ?? 0;
+    if (w > (o.maxWidth ?? Infinity) || w < (o.minWidth ?? 0)) return false;
+  }
+  if (o.maxSize === undefined && o.minSize === undefined) return true;
+  if (e.kind === 'text') return false;
+  const b = entityBox(e);
+  const size = b ? Math.max(b[2] - b[0], b[3] - b[1]) : 0;
+  return size <= (o.maxSize ?? Infinity) && size >= (o.minSize ?? 0);
 }
 
 function matchesLayer(spec: string, layer: string): boolean {
@@ -103,7 +138,7 @@ export interface CleanResult {
   totals: { read: number; kept: number; outside: number };
 }
 
-type Decision = { layer: string; color?: string; dash?: DashStyle; why: string; look?: boolean; hidden?: boolean } | { drop: string; look?: boolean };
+type Decision = { layer: string; color?: string; dash?: DashStyle; why: string; look?: boolean; hidden?: boolean; symbol?: CleanOverride } | { drop: string; look?: boolean };
 
 const DATASET_PREFIX: [RegExp, string][] = [
   [/CapDien/, 'HTKT_CD'],
@@ -171,7 +206,6 @@ const JUNK_LAYER = /giaithua|ghepmanh|^audit|^ks|spm_?map|defpoints|viewport|^la
 /** Survey layer of the bridges and culverts ("KS_CAU-CONG"): the only trace of them, so no junk. */
 const SURVEY_BRIDGE = /^kscau/;
 const PICTOGRAM_LAYER = /kyhieucaccongtrinhchucnang|^02kyhieu|^00gtkihieu|^kyhieucongtrinh/;
-const ROADISH_LAYER = /htktgt|giaothong|duongtinh|quoclo|timduong|duongkhuvuc|heduong/;
 /** A route number ("914B") written big enough to be a sign on the map, not a parcel or a survey number. */
 const SIGN_MIN_HEIGHT = 20;
 /**
@@ -202,27 +236,48 @@ const SYMBOL_OUTLINE = /hoga|giengthu|gietthu|dientram|tramdien|^tba|bienap/;
  * came out as 435 points.
  */
 function groupBoxes<T extends { box: [number, number, number, number] }>(items: readonly T[], gap: number): T[] {
-  const groups: T[] = [];
-  const touch = (a: [number, number, number, number], b: [number, number, number, number]) => a[0] <= b[2] + gap && a[2] >= b[0] - gap && a[1] <= b[3] + gap && a[3] >= b[1] - gap;
-  const join = (a: [number, number, number, number], b: [number, number, number, number]): [number, number, number, number] => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-  for (const it of items) {
-    const g = groups.find((q) => touch(q.box, it.box));
-    if (g) g.box = join(g.box, it.box);
-    else groups.push({ ...it });
-  }
-  // Groups that grew towards each other: merge until none touch.
-  for (let again = groups.length <= 5000; again; ) {
-    again = false;
-    for (let i = 0; i < groups.length && !again; i++)
-      for (let j = i + 1; j < groups.length; j++)
-        if (touch(groups[i].box, groups[j].box)) {
-          groups[i].box = join(groups[i].box, groups[j].box);
-          groups.splice(j, 1);
-          again = true;
-          break;
+  let groups: T[] = items.map((it) => ({ ...it }));
+  // Each round joins the boxes that touch (looked up in a grid); joined boxes may touch others, so rounds go on until none does.
+  for (;;) {
+    let size = 0;
+    for (const g of groups) size += Math.max(g.box[2] - g.box[0], g.box[3] - g.box[1]);
+    const cell = Math.max(1, gap, (2 * size) / Math.max(1, groups.length));
+    const root = groups.map((_, i) => i);
+    const find = (i: number): number => {
+      while (root[i] !== i) i = root[i] = root[root[i]];
+      return i;
+    };
+    const grid = new Map<string, number[]>();
+    groups.forEach((g, i) => {
+      const b = g.box;
+      for (let x = Math.floor((b[0] - gap) / cell); x <= Math.floor((b[2] + gap) / cell); x++)
+        for (let y = Math.floor((b[1] - gap) / cell); y <= Math.floor((b[3] + gap) / cell); y++) {
+          const k = `${x},${y}`;
+          const list = grid.get(k);
+          if (!list) {
+            grid.set(k, [i]);
+            continue;
+          }
+          for (const j of list) {
+            const o = groups[j].box;
+            if (b[0] <= o[2] + gap && b[2] >= o[0] - gap && b[1] <= o[3] + gap && b[3] >= o[1] - gap) {
+              const [p, q] = [find(i), find(j)];
+              if (p !== q) root[Math.max(p, q)] = Math.min(p, q);
+            }
+          }
+          list.push(i);
         }
+    });
+    const joined = new Map<number, T>();
+    groups.forEach((g, i) => {
+      const r = find(i);
+      const t = joined.get(r);
+      if (!t) joined.set(r, { ...g });
+      else t.box = [Math.min(t.box[0], g.box[0]), Math.min(t.box[1], g.box[1]), Math.max(t.box[2], g.box[2]), Math.max(t.box[3], g.box[3])];
+    });
+    if (joined.size === groups.length) return groups;
+    groups = [...joined.values()];
   }
-  return groups;
 }
 
 interface RoadLine {
@@ -445,6 +500,7 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
     const m = 0.1 * Math.max(b[2] - b[0], b[3] - b[1]);
     around = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
   }
+  const loose = looseRoadPieces(drawings, around, boundary);
   const layers = new Map<string, CadLayer>();
   const entities: CadEntity[] = [];
   const seen = new Set<string>();
@@ -457,6 +513,7 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
   const signs: Vec2[] = [];
   const auditBoxes: { d: CleanDrawing; prefix: string; box: [number, number, number, number] }[] = [];
   // The pieces of the fire-hydrant symbols (An Phú Tân, QH09: 2.689 red lines = 227 symbols of 12 pieces): one point for each symbol.
+  const symbolBoxes: { d: CleanDrawing; box: [number, number, number, number]; ov: CleanOverride }[] = [];
   const hydrantBoxes: { d: CleanDrawing; box: [number, number, number, number] }[] = [];
   // Big one- or two-digit numbers with a diamond / circle round them (the sign of a national road).
   const framedNumbers = new Set<CadEntity>();
@@ -511,14 +568,14 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
       if (e.kind === 'polygon' && !(e.rings[0] && e.rings[0].length > 2 && ringArea(e.rings[0]) > 0.05)) return { drop: 'vùng suy biến (diện tích ≈ 0)' };
       // Geometry says it before any decision by layer: a decision sends layer 0 to the base, but its leader lines are not base.
       if (isLeaderLine(e, boundary)) return { drop: 'đường dẫn chú thích (nét thẳng vuông góc khung giấy, kéo từ địa điểm ra ô ghi chú ngoài ranh)' };
-      const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && (!o.ifColor || o.ifColor.toLowerCase() === (e.color ?? '').toLowerCase()) && matchesLayer(o.layer, e.layer));
+      const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && (!o.ifColor || o.ifColor.toLowerCase() === (e.color ?? '').toLowerCase()) && matchesLayer(o.layer, e.layer) && matchesSize(o, e));
       if (ov) {
         if (ov.action === 'drop') return { drop: ov.why ?? 'bỏ theo quyết định', look: ov.look };
         // A decision that sends the labels of a survey layer to the base keeps the road names out of it: the web app reads
         // the name of a road from the text along it, never from a base layer (Hàm Giang: "QL53 (ĐƯỜNG NHỰA)" in BO_DAT).
         // Only a text that names a route leaves the base — not the surface notes of the survey ("đường đất" ×245 at Ngũ Lạc).
         if (ov.to && e.kind === 'text' && ov.to.startsWith('NEN_') && ROAD_NAME.test(norm(e.text)) && parseRoadText(e.text)?.name) return { layer: 'HTKT_GT_Tenduong', why: 'tên đường (trong layer nền khảo sát)' };
-        if (ov.to) return { layer: ov.to, color: ov.color, why: ov.why ?? 'theo quyết định', look: ov.look };
+        if (ov.to) return { layer: ov.to, color: ov.color, why: ov.why ?? 'theo quyết định', look: ov.look, ...(ov.point && e.kind !== 'text' ? { symbol: ov } : {}) };
       }
       if (options.keepBase && /giaithua/.test(c)) return { layer: e.kind === 'text' ? 'NEN_Giaithua_Chu' : 'NEN_Giaithua', color: aciHex(8), why: 'nền giải thửa (địa chính) — giữ làm nền (hiện sẵn, nằm dưới cùng)' };
       if (isSheetFrameOnBoundaryLayer(e, !d.inside[i])) return { drop: 'khung bảng / mẫu chú giải (hình chữ nhật thẳng trục trên layer ranh hoặc ngoài ranh — ranh, đường thật không bao giờ như vậy)' };
@@ -617,7 +674,7 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
         const box = around ? entityBox(e) : null;
         const c = compactName(e.layer);
         const near = !!box && !!around && box[0] >= around[0] && box[1] >= around[1] && box[2] <= around[2] && box[3] <= around[3];
-        if (near && (ROADISH_LAYER.test(c) || (/^text$/.test(c) && e.kind === 'polyline' && (e.width ?? 0) >= 5) || frameOfSign(e, signs))) inside = true;
+        if (near && ((ROADISH_LAYER.test(c) && !loose.has(e)) || (/^text$/.test(c) && e.kind === 'polyline' && (e.width ?? 0) >= 5) || frameOfSign(e, signs))) inside = true;
         else {
           totals.outside++;
           return;
@@ -651,6 +708,14 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
         note(d, e, null, dec.drop, false, dec.look);
         return;
       }
+      if (d.asBase && !BASE_NAMES.test(dec.layer)) {
+        dec.layer = `NEN_Hientrang_${pascalAscii(e.layer).slice(0, 30) || 'Khac'}`;
+        dec.why = 'hiện trạng khảo sát (xref) — nền của bản đồ quy hoạch; dữ liệu nằm ở bản đồ hiện trạng riêng';
+        dec.color = undefined;
+        dec.dash = undefined;
+        dec.look = undefined;
+        dec.symbol = undefined;
+      }
       if (dec.layer.startsWith('NEN_') && ++baseKept > baseLimit) {
         note(d, e, null, `nền vượt giới hạn ${fmtLimit(baseLimit)} đối tượng — để ở bản gốc`, false, true);
         return;
@@ -670,7 +735,11 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
         const box = entityBox(out);
         if (box) roads.push({ pts: out.points, box, hw: (out.width ?? 0) / 2 });
       }
-      if (dec.layer.startsWith('KYHIEU_Congtrinh_') && /^audit/.test(compactName(e.layer)) && rolePrefix) {
+      if (dec.symbol) {
+        const box = entityBox(out);
+        if (box) symbolBoxes.push({ d, box, ov: dec.symbol });
+      }
+      if (!dec.symbol && dec.layer.startsWith('KYHIEU_Congtrinh_') && /^audit/.test(compactName(e.layer)) && rolePrefix) {
         const box = entityBox(out);
         if (box) auditBoxes.push({ d, prefix: rolePrefix, box });
       }
@@ -693,6 +762,18 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
       entities.push({ kind: 'point', layer, color: '#ff00ff', position: [(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2] });
       const key = `${g.d.name}\u0001audit\u0001${layer}`;
       const l = lines.get(key) ?? { from: `${g.d.name.replace(/\.dwg$/i, '')} · AUDIT (ký hiệu)`, to: layer, kept: 0, dropped: 0, why: 'một điểm cho mỗi ký hiệu công trình', look: true };
+      l.kept++;
+      lines.set(key, l);
+    }
+  }
+  // One point for each symbol a decision names (`point`): the pieces of several layers that make one symbol are grouped together.
+  for (const layer of new Set(symbolBoxes.map((s) => s.ov.point!))) {
+    const mine = symbolBoxes.filter((s) => s.ov.point === layer);
+    if (!layers.has(layer)) layers.set(layer, { name: layer, color: '#ff00ff', visible: true });
+    for (const g of groupBoxes(mine, Math.max(...new Set(mine.map((s) => s.ov.gap ?? 3))))) {
+      entities.push({ kind: 'point', layer, color: '#ff00ff', position: [(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2] });
+      const key = `${g.d.name}\u0001symbol\u0001${layer}`;
+      const l = lines.get(key) ?? { from: `${g.d.name.replace(/\.dwg$/i, '')} · ký hiệu`, to: layer, kept: 0, dropped: 0, why: 'một điểm cho mỗi ký hiệu (các nét của ký hiệu giữ ở layer KYHIEU_Congtrinh_…)' };
       l.kept++;
       lines.set(key, l);
     }

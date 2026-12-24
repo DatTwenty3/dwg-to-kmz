@@ -86,6 +86,7 @@ Xem `references/ban-ve-ban.md` (xref thiếu/lồng/bind, block, text VNI/TCVN3,
 | `references/vi-du-quyet-dinh-luu-nghiep-anh.json` | mẫu `quyet-dinh.json` trọn bộ của một hồ sơ thật (9 bản đồ, xã Lưu Nghiệp Anh) |
 | `references/vi-du-quyet-dinh-long-hiep.json` | mẫu thứ hai (xã Long Hiệp: hạ tầng hiện trạng khảo sát 1,4 triệu đối tượng, mộ xây, tường rào, cống thoát nước, ranh khảo sát) |
 | `references/vi-du-quyet-dinh-ham-giang.json`, `vi-du-quyet-dinh-ngu-lac.json` | hai xã cùng đơn vị tư vấn: layer khảo sát gộp tách theo màu (`ifColor`), ký hiệu cột điện chép sang bản quy hoạch, sông tô xanh trên bản giao thông, đường dẫn chú thích |
+| `references/vi-du-quyet-dinh-an-truong.json`, `vi-du-quyet-dinh-tap-son.json`, `vi-du-quyet-dinh-luu-nghiep-anh-v2.json` | ba xã cùng đơn vị tư vấn: ký hiệu trạm/hố ga/miệng xả/bưu điện thành một điểm (`point`), tách tim đường và mép đường theo độ rộng, xref hiện trạng, nhãn cống |
 | `references/vi-du-chap-nhan-lech-long-hiep.json` | mẫu `chap-nhan-lech.json` cho cổng kiểm tra |
 | `references/tt16-layer-mau.md` | tên layer + màu ACI Phụ lục I |
 | `references/ban-ve-ban.md` | xref, block, text cũ, thiếu ranh… |

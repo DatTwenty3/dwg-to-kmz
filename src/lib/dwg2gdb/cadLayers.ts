@@ -10,6 +10,7 @@ import { inkForPaper } from '@/lib/map/cadGrid';
 import { ringsToPolygons } from './geometry';
 import type { DrawingInput, SourceRef } from './features';
 import { isLeaderLine, isSheetFrameOnBoundaryLayer, looksLikeRouteSign, signFrameBox } from './cleanCad';
+import { looseRoadPieces } from './looseRoads';
 import { entityRowKey, PLAN_BOUNDARY_LAYER } from './inventory';
 import { roleById, type DbName, type RoleId } from './roles';
 import { compactName, layerLandUse, parseTarget } from './suggest';
@@ -90,6 +91,10 @@ export function cadSource(drawings: (DrawingInput & { role: RoleId; db?: DbName 
   }
   const framedSign = (e: CadEntity) =>
     e.kind === 'text' && looksLikeRouteSign(e) && signFrames.some((b) => Math.abs(e.position[0] - (b[0] + b[2]) / 2) <= 0.3 * (b[2] - b[0]) && Math.abs(e.position[1] - (b[1] + b[3]) / 2) <= 0.3 * (b[3] - b[1]));
+  // A cleaned planning map carries the existing-state survey as its base (NEN_Hientrang_…, cleanCad.ts `asBase`); when the folder
+  // also has the existing-state map itself, the same houses and roads would be drawn twice.
+  const surveyed = drawings.some((d) => /^ht-/.test(d.role));
+  const loose = looseRoadPieces(drawings, around, boundary);
   const entities: CadEntity[] = [];
   const refs: SourceRef[][][] = [];
   const seen = new Map<string, number>();
@@ -100,9 +105,9 @@ export function cadSource(drawings: (DrawingInput & { role: RoleId; db?: DbName 
     for (const [name, def] of Object.entries(d.doc.lineTypes ?? {})) lineTypes[name] ??= def;
     const background = !SDD_ROLES.has(d.role);
     d.doc.entities.forEach((e, i) => {
-      if (e.kind === 'table' || d.removed?.has(i) || isSheetFrameOnBoundaryLayer(e, !d.inside[i]) || isLeaderLine(e, boundary)) return;
+      if (e.kind === 'table' || d.removed?.has(i) || isSheetFrameOnBoundaryLayer(e, !d.inside[i]) || isLeaderLine(e, boundary) || (surveyed && /^nenhientrang/.test(compactName(e.layer)))) return;
       if (!d.inside[i]) {
-        if (!around || (SHEET_LAYER.test(compactName(e.layer)) && !framedSign(e)) || (e.kind === 'polygon' && isLandLayer(e.layer))) return;
+        if (!around || (loose.has(e) && !(e.kind === 'polyline' && signFrameBox(e))) || (SHEET_LAYER.test(compactName(e.layer)) && !framedSign(e)) || (e.kind === 'polygon' && isLandLayer(e.layer))) return;
         const box = entityBox(e);
         if (!box || box[0] < around[0] || box[1] < around[1] || box[2] > around[2] || box[3] > around[3]) return;
       }
@@ -415,5 +420,5 @@ export function planCadGpkg(data: CadData, wkt: string, file = CAD_GPKG): CadGpk
       features: data.counts[k],
     });
   });
-  return { steps, inputs, outputs: steps.length ? [file] : [], notes: [], schemas: [] };
+  return { steps, inputs, outputs: steps.length ? [file] : [], notes: [], schemas: [], unreadable: [] };
 }

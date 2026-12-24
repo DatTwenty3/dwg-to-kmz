@@ -76,7 +76,7 @@ export const compactName = (s: string) => foldVietnamese(s).replace(/ /g, '');
 /** Land use categories (QCVN 01:2021/BXD wording) recognised in layer names. Order matters. */
 export const LAND_USE: [RegExp, string][] = [
   [/chuasudung/, 'Đất chưa sử dụng'],
-  [/khudancu|dato\b|^dato|datodothi|olangxom|onongthon|onongthon|datonongthon|ontdato|taidinhcu|\bont\b|nhao|dat?o$/, 'Đất ở'],
+  [/khudancu|dato\b|^dato|datodothi|olangxom|onongthon|onongthon|datonongthon|ontdato|xdont$|taidinhcu|\bont\b|nhao|dat?o$/, 'Đất ở'],
   [/tronglua|ruonglua|datlua|lua$/, 'Đất trồng lúa'],
   [/cayhangnam|hangnam|trongtrotkhac/, 'Đất trồng cây hàng năm khác'],
   [/caylaunam|launam|vuon/, 'Đất trồng cây lâu năm'],
@@ -274,7 +274,8 @@ const outlineOnlySymbol = (c: string, facts: LayerFacts) => /hoga|giengthu|giett
 function drainage(c: string, kind: GeomKind, p: string, defaultMua: boolean): Pick {
   const thai = /nuocthai|tnt|^nt\b|xulynuocthai|htxl|tramxl|nhamayxl/.test(c);
   const mua = /nuocmua|tnm|mua$/.test(c);
-  if (!thai && !mua && !/thoatnuoc|^tn|cong(thoat|tron|hop|d\d)|muong|ranh|luuvuc|phanluu|huongthoat|xuly|chatthai|rac|hoga/.test(c)) return null;
+  if (!thai && !mua && !/thoatnuoc|^tn|cong(thoat|tron|hop|d\d)|muong|ranh|luuvuc|phanluu|huongthoat|xuly|chatthai|rac|hoga|miengxa|cuaxa/.test(c)) return null;
+  if (/miengxa|cuaxa/.test(c)) return kind === 'L' || kind === 'T' ? null : thai ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Miệng xả' } : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Miệng xả' };
   if (/hoga|giengthu|gietthu|ganuoc/.test(c)) {
     if (kind === 'L' || kind === 'T') return null;
     return thai ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Hố ga' } : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Hố ga thoát nước mưa' };
@@ -351,9 +352,10 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
   if (/^nendiahinh/.test(c)) {
     if (kind === 'T') return (facts.numericShare ?? 0) >= 0.7 ? at({ theme: 'dh', cls: 'DiemDoCao_P', phanLoai: 'Điểm độ cao' }, 'Số cao độ của nền địa hình (bản vẽ đã chuẩn hóa)') : none('Chữ — dùng làm tên đối tượng');
     if (kind === 'P') return at({ theme: 'dh', cls: 'DiemDoCao_P', phanLoai: /caodo/.test(c) ? 'Điểm độ cao' : 'Điểm đo' }, 'Điểm đo của nền địa hình (bản vẽ đã chuẩn hóa)');
-    const label = /bodat/.test(c) ? 'Bờ đất' : /songho|kenh|rach|muongao/.test(c) ? 'Mép sông, hồ' : /moma/.test(c) ? 'Mồ mả' : /thucvat/.test(c) ? 'Ranh thực vật' : /^nendiahinhkh$/.test(c) ? 'Chi tiết địa hình' : p.replace(/^NEN /i, '');
+    const label = /bodat/.test(c) ? 'Bờ đất' : /songho|kenh|rach|muongao/.test(c) ? 'Mép sông, hồ' : /moma/.test(c) ? 'Mồ mả' : /thucvat/.test(c) ? 'Ranh thực vật' : /cotdien/.test(c) ? 'Cột điện' : /mocgps/.test(c) ? 'Mốc GPS' : /tuyendo/.test(c) ? 'Tuyến đo' : /ranhkhaosat/.test(c) ? 'Ranh khảo sát' : 'Chi tiết địa hình';
     return at({ theme: 'dh', cls: 'NenDiaHinh_L', phanLoai: label }, 'Nền địa hình (bản vẽ đã chuẩn hóa)');
   }
+  if (/^nenhientrang/.test(c)) return none('Nền hiện trạng của bản vẽ đã chuẩn hóa — dữ liệu nằm ở bản đồ hiện trạng');
   if (/^nengiaithua/.test(c)) return none('Nền giải thửa của bản vẽ đã chuẩn hóa — không thuộc đồ án');
   if (/^bvvienthua/.test(c)) return none('Viền thửa/lô của bản vẽ đã chuẩn hóa — vùng đã lấy từ hatch');
   if (/^ktcq(nha|congtrinh)/.test(c) && (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)))

@@ -270,6 +270,16 @@ describe('route sign outside the area: the number on layer "0" comes with its di
   });
 });
 
+describe('the survey base of a cleaned planning map', () => {
+  it('is left to the existing-state map when the folder has one', () => {
+    const house = (layer: string): CadEntity => ({ kind: 'polyline', layer, color: '#ff0000', points: [[X0 + 10, Y0 + 10], [X0 + 90, Y0 + 10]], closed: false });
+    const input = (id: string, layer: string, role: 'qh-sdd' | 'ht-sdd') => ({ id, name: `${id}.dxf`, doc: doc([house(layer)]), inside: new Uint8Array([1]), role });
+    const plan = input('qh', 'NEN_Hientrang_Nha', 'qh-sdd');
+    expect(cadSourceDocument([plan], new Map(), null).entities).toHaveLength(1);
+    expect(cadSourceDocument([plan, input('ht', 'KTCQ_Nha', 'ht-sdd')], new Map(), null).entities.map((e) => e.layer)).toEqual(['HT_KTCQ_Nha']);
+  });
+});
+
 describe('Biên tập → "Bản vẽ CAD"', () => {
   const road = (layer: string): CadEntity => ({ kind: 'polyline', layer, color: '#ff0000', points: [[X0 + 10, Y0 + 10], [X0 + 90, Y0 + 10]], closed: false });
   const d = doc([road('HTKT_GT_Heduong'), road('KS_X'), text('Ghi chú', [X0 + 50, Y0 + 50])]);

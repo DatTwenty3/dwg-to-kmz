@@ -125,7 +125,7 @@ export default function CrsPanel(props: CrsPanelProps) {
             </optgroup>
           ))}
         </select>
-        {props.hint && <p className="mt-2 text-xs leading-relaxed text-amber-700">{props.hint}</p>}
+        {props.hint && <p className={`mt-2 text-xs leading-relaxed ${props.provinceId ? 'text-zinc-500' : 'text-amber-700'}`}>{props.hint}</p>}
         {!props.target && activeCrs && (
           <p className="mt-2 text-xs text-zinc-500">
             Đang dùng: <span className="font-medium text-zinc-700">{activeLabel}</span>

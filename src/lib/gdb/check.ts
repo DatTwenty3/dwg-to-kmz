@@ -1,7 +1,9 @@
 // Checks geodatabases against Thông tư 16/2025/TT-BXD (see tt16.ts). Output is plain data (worker → UI).
 import type { GdbClass, GdbCatalog, GdbSource } from './catalog';
 import { assessCrs, unionExtent, type CrsCheck } from './crs';
-import { schemaClass, type Tt16SchemaClass } from './tt16Schema';
+import { schemaClass, TT16_SCHEMA, type Tt16SchemaClass } from './tt16Schema';
+import { isEmptyShape } from './shape';
+import { brokenRowsText } from './unreadable';
 import { PLACE_CLASS, PLACE_FIELD } from './planPlace';
 import { catalogCheck } from '@/lib/dwg2gdb/infraNames';
 import { hasFontError, repairVietnamese } from '@/lib/text/repair';
@@ -10,6 +12,7 @@ import {
   DATASET_NAME_RE,
   parseMaHoSo,
   parseMaThongTin,
+  PROVINCE_CODES,
   TT16_DATABASES,
   TT16_FIELDS,
   TT16_PROJECT_EXT,
@@ -29,7 +32,17 @@ export interface Issue {
   example?: string;
   /** Longer explanation / the rule (tooltip, report notes). */
   hint?: string;
+  /** What kind of problem it is, for the places that count or label them (never by searching the text). */
+  code?: 'topology' | 'type' | 'length' | 'case';
+  /** Where: the features (OBJECTID) and, when it is a spot of them, the point [lng, lat]. At most MAX_PLACES. */
+  places?: IssuePlace[];
 }
+export interface IssuePlace {
+  ids: number[];
+  at?: [number, number];
+}
+/** Places kept per issue (the text has the full count). */
+const MAX_PLACES = 200;
 
 /** The rules behind the code checks, shown as hints and in the report notes. */
 export const RULE_HINT = {
@@ -84,7 +97,7 @@ export interface ClassReport {
   actualGeom: GeomCode | null;
   rowCount: number | null;
   /** The table could not be read: why, and how many features it says it holds (null = unknown). */
-  unreadable?: { reason: string; rows: number | null };
+  unreadable?: { reason: string; rows: number | null; /** Only these rows of the class. */ partly?: boolean };
   srName: string | null;
   sr: SrInfo | null;
   fields: FieldReport[];
@@ -132,12 +145,19 @@ export function parseSr(wkt: string | null | undefined): SrInfo | null {
   return { name, vn2000: /vn[_-]?2000|vietnam[_ ]?2000/i.test(wkt), lon0, zone };
 }
 
+/** "99" of "99QHC1000001" when it is a two-digit code of no province; '' otherwise. */
+const unknownProvince = (code: string) => {
+  const p = /^\d{2}/.exec(code)?.[0];
+  return p && !PROVINCE_CODES[p] ? p : '';
+};
+const wrongCode = (code: string, otherwise: string) => (unknownProvince(code) ? `Không có tỉnh nào mang mã ${unknownProvince(code)}` : otherwise);
+
 /** Why a cell value breaks Thông tư 16 (null = fine). `ma` = maHoSoQH of the same row. */
 export function cellProblem(field: string, value: unknown, ctx: { oid: unknown; ma: string; className: string }): string | null {
   const f = field.toLowerCase();
   const v = value === null || value === undefined ? '' : String(value).trim();
-  if (f === 'mahosoqh') return !v ? 'Chưa nhập' : parseMaHoSo(v) ? null : 'Sai mẫu mã hồ sơ';
-  if (f === 'mathongtinqh') return !v ? 'Chưa nhập' : parseMaThongTin(v) ? null : 'Sai mẫu mã thông tin quy hoạch (12 chữ số)';
+  if (f === 'mahosoqh') return !v ? 'Chưa nhập' : parseMaHoSo(v) ? null : wrongCode(v, 'Sai mẫu mã hồ sơ');
+  if (f === 'mathongtinqh') return !v ? 'Chưa nhập' : parseMaThongTin(v) ? null : wrongCode(v, 'Sai mẫu mã thông tin quy hoạch (12 chữ số)');
   if (f === 'tendoituong' && !v) return 'Chưa nhập';
   if (f === PLACE_FIELD.toLowerCase() && !v && ctx.className.toLowerCase() === PLACE_CLASS.toLowerCase()) return 'Chưa nhập';
   if (v && typeof value === 'string' && hasFontError(value)) return `Lỗi bảng mã font — đúng là "${repairVietnamese(value)}"`;
@@ -247,7 +267,7 @@ interface ValueStats {
 }
 
 /** Field + value checks for one class. */
-function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass | null): { fields: FieldReport[]; extraFields: string[]; issues: Issue[]; sample: Sample | null } {
+function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass | null, db: string | null): { fields: FieldReport[]; extraFields: string[]; issues: Issue[]; sample: Sample | null } {
   const issues: Issue[] = [];
   if (cls.error) {
     issues.push({ level: 'error', text: `Không đọc được bảng${cls.errorRows ? ` (${cls.errorRows.toLocaleString('vi-VN')} đối tượng)` : ''}: ${cls.error}` });
@@ -282,6 +302,17 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
   let badMaThongTinSample = '';
   let badMaDoiTuongSample = '';
   let total = 0;
+  // The OBJECTIDs behind each finding, by the key of its issue.
+  const oidField = cls.fields.find((f) => f.type === 'objectid')?.name;
+  const seenIn = new Map<string, IssuePlace[]>();
+  const note = (key: string, row: Record<string, unknown>) => {
+    const id = oidField ? Number(row[oidField]) : NaN;
+    if (!(id > 0)) return;
+    const list = seenIn.get(key);
+    if (!list) seenIn.set(key, [{ ids: [id] }]);
+    else if (list.length < MAX_PLACES) list.push({ ids: [id] });
+  };
+  const at = (key: string): Pick<Issue, 'places'> => (seenIn.has(key) ? { places: seenIn.get(key) } : {});
   // Font encoding errors in any text field; phanLoai outside the legend of Phụ lục I.
   const fontErr = new Map<string, { n: number; sample: string }>();
   const textFields = cls.fields.filter((f) => f.type === 'string');
@@ -290,8 +321,37 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
   const badPhanLoaiValues = new Map<string, number>();
   const fMaHoSo = wanted.find((w) => w.spec.name === 'maHoSoQH')?.field ?? null;
   const fMaDoiTuong = wanted.find((w) => w.spec.name === 'maDoiTuong')?.field ?? null;
-  for (const row of cls.rows()) {
+  // Values of the coded fields (loaiDuong, chucNangSuDungDatMuc1…): a code of the list of this geodatabase, or its label.
+  const coded = (db ? (template?.fields ?? []) : []).flatMap((f) => {
+    const values = f.domain ? TT16_SCHEMA.domains[db!]?.[f.domain]?.values : undefined;
+    const field = byLower.get(f.name.toLowerCase());
+    if (!values?.length || !field || field.type === 'geometry') return [];
+    const ok = new Set(values.flatMap(([code, label]) => [code.trim(), label.normalize('NFC').trim()]));
+    return [{ name: field.name, ok, numeric: new Set(values.map(([code]) => Number(code)).filter(Number.isFinite)), bad: 0, sample: new Map<string, number>() }];
+  });
+  let noShape = 0;
+  const withShapes = cls.fields.some((f) => f.type === 'geometry') && cls.features;
+  const each = function* () {
+    if (withShapes)
+      for (const { row, shape } of cls.features!()) {
+        if (isEmptyShape(shape)) {
+          noShape++;
+          note('noShape', row);
+        }
+        yield row;
+      }
+    else yield* cls.rows();
+  };
+  for (const row of each()) {
     total++;
+    for (const f of coded) {
+      const v = row[f.name];
+      if (v === null || v === undefined || String(v).trim() === '') continue;
+      if (typeof v === 'number' ? f.numeric.has(v) || f.ok.has(String(v)) : f.ok.has(v.normalize('NFC').trim())) continue;
+      f.bad++;
+      note(`coded:${f.name}`, row);
+      f.sample.set(String(v), (f.sample.get(String(v)) ?? 0) + 1);
+    }
     if (sampleRows.length < SAMPLE_ROWS)
       sampleRows.push(
         cls.fields.map((f) => {
@@ -304,18 +364,21 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
       if (!w.field) continue;
       const v = row[w.field.name];
       if (v !== null && v !== undefined && String(v).trim() !== '') filled.set(w.spec.name, (filled.get(w.spec.name) ?? 0) + 1);
+      else if (w.spec.valueRequired || w.spec.name === 'maDoiTuong') note(`empty:${w.spec.name}`, row);
     }
     for (const f of textFields) {
       const v = row[f.name];
       if (typeof v !== 'string' || !hasFontError(v)) continue;
       const e = fontErr.get(f.name) ?? { n: 0, sample: v };
       e.n++;
+      note(`font:${f.name}`, row);
       fontErr.set(f.name, e);
     }
     if (fPhanLoai) {
       const v = String(row[fPhanLoai.name] ?? '').trim();
       if (v && !catalogCheck(cls.name, v, null).ok) {
         badPhanLoai++;
+        note('phanLoai', row);
         badPhanLoaiValues.set(v, (badPhanLoaiValues.get(v) ?? 0) + 1);
       }
     }
@@ -324,6 +387,7 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
       stats.maHoSo.set(ma, (stats.maHoSo.get(ma) ?? 0) + 1);
       if (!parseMaHoSo(ma)) {
         badMaHoSo++;
+        note('maHoSoQH', row);
         badMaHoSoSample ||= ma;
       }
     }
@@ -333,6 +397,7 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
       stats.maThongTin.set(mtt, (stats.maThongTin.get(mtt) ?? 0) + 1);
       if (!parseMaThongTin(mtt)) {
         badMaThongTin++;
+        note('maThongTinQH', row);
         badMaThongTinSample ||= mtt;
       }
     }
@@ -341,6 +406,7 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
       const problem = cellProblem('maDoiTuong', v, { oid: Object.values(row)[0], ma, className: cls.name });
       if (problem) {
         badMaDoiTuong++;
+        note('maDoiTuong', row);
         if (!badMaDoiTuongSample) {
           badMaDoiTuongSample = String(v);
           badMaDoiTuongReason = problem;
@@ -355,25 +421,29 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
       return { name: spec.name, alias: spec.alias, length: spec.length, status: 'missing', actual: null, filled: null, issues: [{ level: 'error', text: old ? `Thiếu trường bắt buộc — đang dùng tên cũ "${old}"` : `Thiếu trường bắt buộc (TEXT ${spec.length})`, hint: spec.name === PLACE_FIELD ? RULE_HINT.diaDiem : undefined }] };
     }
     if (field.name !== spec.name) fi.push({ level: 'warn', text: `Sai chữ hoa/thường — đúng là "${spec.name}"` });
-    if (field.type !== 'string') fi.push({ level: 'error', text: `Kiểu ${field.type} — phải là TEXT (String)` });
+    if (field.type !== 'string') fi.push({ level: 'error', code: 'type', text: `Kiểu ${field.type} — phải là TEXT (String)` });
     else if (field.length < spec.length) fi.push({ level: 'error', text: `Độ dài ${field.length} — quy định ${spec.length}` });
     else if (field.length > spec.length) fi.push({ level: 'warn', text: `Độ dài ${field.length} — quy định ${spec.length}` });
     const n = filled.get(spec.name) ?? 0;
     const of = (k: number) => `${k.toLocaleString('vi-VN')}/${total.toLocaleString('vi-VN')} đối tượng`;
     if (spec.valueRequired && total > 0 && n < total)
-      fi.push({ level: 'error', text: `Chưa nhập — ${of(total - n)}`, hint: spec.name === 'tenDoiTuong' ? RULE_HINT.tenDoiTuong : spec.name === PLACE_FIELD ? RULE_HINT.diaDiem : undefined });
+      fi.push({ level: 'error', text: `Chưa nhập — ${of(total - n)}`, ...at(`empty:${spec.name}`), hint: spec.name === 'tenDoiTuong' ? RULE_HINT.tenDoiTuong : spec.name === PLACE_FIELD ? RULE_HINT.diaDiem : undefined });
+    // (the circular names maDoiTuong among the fields but does not say it may not be empty: a warning)
+    if (spec.name === 'maDoiTuong' && total > 0 && n < total)
+      fi.push({ level: 'warn', text: `Chưa nhập — ${of(total - n)}`, ...at('empty:maDoiTuong'), hint: `${RULE_HINT.maDoiTuong} "Chuẩn hóa TT16" tự điền.` });
     if (spec.name === 'phanLoai' && badPhanLoai) {
       const top = [...badPhanLoaiValues].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => v);
-      fi.push({ level: 'warn', text: `Không theo tên ký hiệu Phụ lục I — ${of(badPhanLoai)}`, example: top.join('; '), hint: RULE_HINT.phanLoai });
+      fi.push({ level: 'warn', text: `Không theo tên ký hiệu Phụ lục I — ${of(badPhanLoai)}`, ...at('phanLoai'), example: top.join('; '), hint: RULE_HINT.phanLoai });
     }
     if (spec.name === 'maThongTinQH' && badMaThongTin)
-      fi.push({ level: 'error', text: `Sai mẫu mã thông tin quy hoạch — ${of(badMaThongTin)}`, example: badMaThongTinSample, hint: RULE_HINT.maThongTinQH });
+      fi.push({ level: 'error', text: `${wrongCode(badMaThongTinSample, 'Sai mẫu mã thông tin quy hoạch')} — ${of(badMaThongTin)}`, ...at('maThongTinQH'), example: badMaThongTinSample, hint: RULE_HINT.maThongTinQH });
     if (spec.name === 'maHoSoQH' && badMaHoSo)
-      fi.push({ level: 'error', text: `Sai mẫu mã hồ sơ — ${of(badMaHoSo)}`, example: badMaHoSoSample, hint: RULE_HINT.maHoSoQH });
+      fi.push({ level: 'error', text: `${wrongCode(badMaHoSoSample, 'Sai mẫu mã hồ sơ')} — ${of(badMaHoSo)}`, ...at('maHoSoQH'), example: badMaHoSoSample, hint: RULE_HINT.maHoSoQH });
     if (spec.name === 'maDoiTuong' && badMaDoiTuong)
       fi.push({
         level: 'error',
         text: `${/maHoSoQH sai/.test(badMaDoiTuongReason) ? 'Sai vì maHoSoQH sai' : badMaDoiTuongReason} — ${of(badMaDoiTuong)}`,
+        ...at('maDoiTuong'),
         example: badMaDoiTuongSample,
         hint: RULE_HINT.maDoiTuong,
       });
@@ -417,8 +487,26 @@ function checkClass(cls: GdbClass, stats: ValueStats, template: Tt16SchemaClass 
     if (f.type !== t.type || (t.type === 'string' && f.length !== (t.length ?? f.length)))
       issues.push({ level: 'warn', field: f.name, text: `Kiểu ${typeName[f.type] ?? f.type}${f.type === 'string' ? ` ${f.length}` : ''} — mẫu là ${want}`, hint: RULE_HINT.template });
   }
+  for (const f of coded)
+    if (f.bad)
+      issues.push({
+        level: 'warn',
+        field: f.name,
+        text: `Giá trị ngoài danh mục của mẫu — ${f.bad.toLocaleString('vi-VN')} đối tượng`,
+        ...at(`coded:${f.name}`),
+        example: [...f.sample].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => v).join('; '),
+        hint: RULE_HINT.template,
+      });
+  const bad = cls.badRows?.size ?? 0;
+  if (bad)
+    issues.unshift({
+      level: 'error',
+      text: `${bad.toLocaleString('vi-VN')}/${cls.rowCount.toLocaleString('vi-VN')} dòng không đọc được — chép lại thư mục .gdb`,
+      hint: 'Tệp có thể đã chép dở hoặc hỏng. Các dòng này không được kiểm tra, không hiện trên bản đồ và không có trong bản chuẩn hóa.',
+    });
+  if (noShape) issues.push({ level: 'warn', text: `${noShape.toLocaleString('vi-VN')} đối tượng không có hình`, ...at('noShape'), hint: 'Dòng thuộc tính không kèm hình học: không hiện trên bản đồ. "Chuẩn hóa TT16" bỏ các dòng này và ghi rõ OBJECTID.' });
   for (const [field, e] of fontErr)
-    issues.push({ level: 'error', field, text: `Lỗi bảng mã font (TCVN3/VNI) — ${e.n.toLocaleString('vi-VN')} giá trị`, example: e.sample, hint: RULE_HINT.font });
+    issues.push({ level: 'error', field, text: `Lỗi bảng mã font (TCVN3/VNI) — ${e.n.toLocaleString('vi-VN')} giá trị`, ...at(`font:${field}`), example: e.sample, hint: RULE_HINT.font });
   for (const f of extraFields) issues.push({ level: 'warn', field: f, text: 'Trường dư — ngoài các trường của mẫu', hint: RULE_HINT.extra });
   return { fields, extraFields, issues, sample: { columns, rows: sampleRows, total } };
 }
@@ -432,7 +520,7 @@ function classReport(
   /** The database has no list in the circular (NenDiaHinh): a class named by the rule is simply "Đạt". */
   free = false,
 ): ClassReport {
-  const r = checkClass(cls, stats, db ? schemaClass(db, expected?.name ?? cls.name) : null);
+  const r = checkClass(cls, stats, db ? schemaClass(db, expected?.name ?? cls.name) : null, db);
   const issues = [...r.issues];
   const suffix = (/_([APL])$/.exec(cls.name)?.[1] as GeomCode | undefined) ?? null;
   let base: Status = 'ok';
@@ -464,7 +552,11 @@ function classReport(
     expectedGeom: (/_([APL])$/.exec(expected?.name ?? cls.name)?.[1] as GeomCode | undefined) ?? null,
     actualGeom: cls.geom,
     rowCount: cls.error ? null : cls.rowCount,
-    ...(cls.error ? { unreadable: { reason: cls.error, rows: cls.errorRows ?? null } } : {}),
+    ...(cls.error
+      ? { unreadable: { reason: cls.error, rows: cls.errorRows ?? null } }
+      : cls.badRows?.size
+        ? { unreadable: { reason: brokenRowsText(cls), rows: cls.badRows.size, partly: true } }
+        : {}),
     srName: cls.srName,
     sr: parseSr(cls.wkt),
     fields: r.fields,
@@ -609,6 +701,14 @@ export function checkGdb(src: Pick<GdbSource, 'name' | 'dir'>, cat: GdbCatalog, 
         ? { code: fromThongTin, source: 'maThongTinQH' }
         : null;
   const provinceCode = province?.code ?? null;
+  // Said once for the geodatabase, not for each of its thousands of codes.
+  const inCodes = fromHoSo ?? fromThongTin;
+  if (opts.provinceCode && inCodes && inCodes !== opts.provinceCode)
+    issues.push({
+      level: 'error',
+      text: `Mã tỉnh trong ${fromHoSo ? 'mã hồ sơ' : 'mã thông tin'} là ${inCodes} (${PROVINCE_CODES[inCodes]}) — bạn chọn ${PROVINCE_CODES[opts.provinceCode] ?? opts.provinceCode} (${opts.provinceCode})`,
+      hint: RULE_HINT.maHoSoQH,
+    });
   const sameSr = (a: SrInfo | null, b: SrInfo | null) => !!a && !!b && a.lon0 === b.lon0 && a.zone === b.zone && a.vn2000 === b.vn2000;
   const crsIssue = (c: CrsCheck): Issue | null =>
     c.status === 'ok' ? null : { level: c.status === 'error' ? 'error' : 'warn', text: `Hệ tọa độ: ${c.text}`, hint: c.detail };

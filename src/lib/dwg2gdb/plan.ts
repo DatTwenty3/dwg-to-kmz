@@ -72,6 +72,8 @@ export interface Stage1Options {
   /** 2-digit code of its province, and the place of the plan ("Xã Ngũ Lạc, tỉnh Vĩnh Long") when the user entered it. */
   provinceCode?: string | null;
   diaDiem?: string | null;
+  /** Title of the plan as its title block writes it ("QUY HOẠCH CHUNG XÃ NGŨ LẠC…"): tenDoAn of the boundary. */
+  title?: string | null;
 }
 
 /** GeoJSON text of a class (coordinates in VN-2000 metres; the CRS is assigned with -a_srs). */
@@ -88,6 +90,7 @@ export function classGeoJson(c: ClassData, o: Stage1Options = {}): string {
         phanLoai: f.phanLoai ?? '',
         ghiChu: f.ghiChu ?? '',
         ...(place ? { [PLACE_FIELD]: place } : {}),
+        ...(c.cls === PLACE_CLASS && o.title?.trim() ? { tenDoAn: o.title.trim().replace(/\s+/g, ' ').slice(0, 250) } : {}),
         ...templateAttributes(c, f),
         ...f.attrs,
       },

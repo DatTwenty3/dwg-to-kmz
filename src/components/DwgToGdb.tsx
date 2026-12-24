@@ -57,7 +57,9 @@ import { getProvince, PROVINCES } from '@/lib/geo/provinces';
 import type { DwgTt16Request, DwgTt16Response } from '@/workers/dwgTt16.worker';
 import BrandLoader from './BrandLoader';
 import DwgPreviewMap from './DwgPreviewMap';
+import ChoiceDialog from './ChoiceDialog';
 import HomeLogo from './HomeLogo';
+import { useDialog } from './useDialog';
 import ToolStart from './ToolStart';
 import SuspectBoxes, { type SuspectItem } from './SuspectBoxes';
 import { useIsPhone } from './useIsPhone';
@@ -84,6 +86,8 @@ import {
 } from './icons';
 import { placeName } from '@/lib/gdb/planPlace';
 import { planUnitFromTitle } from '@/lib/dwg2gdb/qgis';
+import { noteLevel } from '@/lib/gdb/noteLevel';
+import NoteList from './NoteList';
 import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes, usePlanPlace } from './PlanningCodes';
 
 type Picked = { path: string; file: File };
@@ -161,6 +165,7 @@ type ExportOptions = {
   diaDiem: string;
   createMissing: boolean;
   sourceInGhiChu: boolean;
+  markers: boolean;
   dxf: boolean;
   qgz: boolean;
   cad: boolean;
@@ -265,9 +270,19 @@ export default function DwgToGdb() {
   /** Geodatabase the user chose per drawing (only the overridden ones). */
   const dbsOf = (ds: DrawingInfo[]) => Object.fromEntries(ds.filter((d) => d.dbOverride).map((d) => [d.id, d.dbOverride as DbName]));
   const [exportState, setExportState] = useState<{ progress: Progress | null; result: Done | null; error: string | null }>({ progress: null, result: null, error: null });
+  /** What the last export was made from: the dialog shows its result again while nothing has changed. */
+  const [exportedFrom, setExportedFrom] = useState<unknown[] | null>(null);
+  /** The dossier whose export dialog has been opened: it stays mounted, so what was typed in it is kept. */
+  const [exportSeen, setExportSeen] = useState(0);
+  /** The mapping as last saved to the template. */
+  const [savedMapping, setSavedMapping] = useState<Map<string, MappingState> | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  /** The worker is reading the same folder again: its answer must not reset the page. */
+  const revivingRef = useRef(false);
   /** Folders opened on this page. */
   const runRef = useRef(0);
+  /** Files of the dossier on the page. */
+  const filesOpen = useRef<Picked[]>([]);
   const folderRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
   const templateRef = useRef<HTMLInputElement>(null);
@@ -330,6 +345,14 @@ export default function DwgToGdb() {
     if (m.type === 'progress') {
       setProgress(m);
       setExportState((s) => (s.progress && !s.result && !s.error ? { ...s, progress: m } : s));
+    } else if (m.type === 'loaded' && revivingRef.current) {
+      // The same folder read again after the browser stopped the worker: same ids, so every choice on the page stands.
+      revivingRef.current = false;
+      setBusy(false);
+      setProgress(null);
+      setRequested(null);
+      setReassignVersion((v) => v + 1);
+      if (data && data.section !== m.section) workerRef.current?.postMessage({ type: 'section', section: data.section } satisfies DwgTt16Request);
     } else if (m.type === 'loaded') {
       setBusy(false);
       setProgress(null);
@@ -392,6 +415,11 @@ export default function DwgToGdb() {
       if (m.during === 'load') {
         setBusy(false);
         setError(`Không đọc được bản vẽ: ${m.message}`);
+      } else if (m.during === 'section') {
+        setRecolor(false);
+        setNotice(`Không đổi được bảng màu: ${m.message}`);
+      } else if (m.during === 'coverage') {
+        setCoverage({ report: null, classes: null, loading: false });
       } else if (m.during === 'preview') {
         setPreviewLoading(false);
         setPreviewError(m.message);
@@ -401,6 +429,12 @@ export default function DwgToGdb() {
       } else setExportState({ progress: null, result: null, error: m.message });
     }
   };
+
+  // The worker outlives many renders: its answers go to the current one.
+  const onMessageRef = useRef(onMessage);
+  useEffect(() => {
+    onMessageRef.current = onMessage;
+  });
 
   const load = (files: Picked[]) => {
     const cad = files.filter((f) => /\.(dwg|dxf)$/i.test(f.path));
@@ -430,20 +464,98 @@ export default function DwgToGdb() {
     setSuspectsOpen(false);
     setSuspectFocus(null);
     setExportOpen(false);
+    setExportSeen(0);
+    setExportedFrom(null);
+    setSavedMapping(null);
     setExportState({ progress: null, result: null, error: null });
     setCoverage({ report: null, classes: null, loading: false });
+    revivingRef.current = false;
+    filesOpen.current = cad;
+    startWorker(++runRef.current, cad, false);
+  };
+
+  /** Reads the folder in a new worker. `loaded`: a dossier is on the page (its worker was stopped by the browser). */
+  const startWorker = (run: number, cad: Picked[], loaded: boolean) => {
     workerRef.current?.terminate();
     const w = new Worker(new URL('../workers/dwgTt16.worker.ts', import.meta.url), { type: 'module' });
     workerRef.current = w;
+    let ready = false;
     // (a message of the worker just stopped can still be on its way)
     w.onmessage = (ev: MessageEvent<DwgTt16Response>) => {
-      if (workerRef.current === w) onMessage(ev);
+      if (workerRef.current !== w) return;
+      if (ev.data.type === 'loaded') ready = true;
+      onMessageRef.current(ev);
     };
     w.onerror = () => {
+      w.terminate();
+      if (workerRef.current !== w) return;
+      workerRef.current = null;
+      setPreviewLoading(false);
+      setOutputLoading(false);
+      setRecolor(false);
+      setCoverage((c) => ({ ...c, loading: false }));
+      setExportState((s) => (s.progress && !s.result ? { progress: null, result: null, error: 'Trình duyệt dừng việc xuất (thiếu bộ nhớ). Hãy đóng bớt tab, tắt bớt bản vẽ rồi xuất lại — bảng ghép và các chỉnh sửa vẫn còn.' } : s));
+      if (ready) {
+        // Stopped while working: the drawings are read again, the choices made on the page stay.
+        revivingRef.current = true;
+        setBusy(true);
+        setNotice('Trình duyệt đã dừng phần xử lý (thiếu bộ nhớ). Đang đọc lại hồ sơ; bảng ghép và các chỉnh sửa vẫn còn.');
+        startWorker(run, cad, true);
+        return;
+      }
       setBusy(false);
-      setError('Trình duyệt dừng việc đọc bản vẽ (thiếu bộ nhớ?). Hãy bỏ bớt các file xref rất lớn rồi thử lại.');
+      setError(
+        loaded
+          ? 'Trình duyệt không đủ bộ nhớ để đọc lại hồ sơ. Hãy tải mẫu ghép về, đóng bớt tab rồi mở lại.'
+          : 'Trình duyệt dừng việc đọc bản vẽ (thiếu bộ nhớ, hoặc trang đã có bản mới). Hãy tải lại trang; nếu vẫn lỗi, bỏ bớt các file xref rất lớn.',
+      );
     };
-    w.postMessage({ type: 'load', run: ++runRef.current, files: cad } satisfies DwgTt16Request);
+    w.postMessage({ type: 'load', run, files: cad } satisfies DwgTt16Request);
+  };
+
+  // Work not on the disk yet: closing the tab or opening another folder would lose it.
+  const manualRows = [...mapping.values()].filter((m) => m.source === 'manual').length;
+  const exportInput = [mapping, excluded, reassign, drawings, unit, zone];
+  const unchanged = !!exportedFrom && exportedFrom.every((x, i) => x === exportInput[i]);
+  // (exported since the last change: the files are on the disk)
+  const edits = !data || (unchanged && exportState.result) ? 0 : excludedHistory.length + (savedMapping === mapping ? 0 : manualRows);
+
+  // Leaving the page (the checker, the home page) keeps the dossier in this tab: opened again, it stands as it was.
+  const [kept, setKept] = useState<KeptDossier | null>(null);
+  const keep = useRef<() => void>(() => {});
+  useEffect(() => {
+    keep.current = () => {
+      if (data && filesOpen.current.length)
+        keptDossier = { run: runRef.current, files: filesOpen.current, edits, data, drawings, mapping, excluded, reassign, excludedHistory, unitKey, zone, sel, savedMapping, exportState: exportState.result ? exportState : null, exportedFrom };
+    };
+  });
+  useEffect(() => {
+    const t = setTimeout(() => setKept(keptDossier));
+    return () => {
+      clearTimeout(t);
+      keep.current();
+    };
+  }, []);
+  const reopen = (k: KeptDossier) => {
+    setError(null);
+    setData(k.data);
+    setDrawings(k.drawings);
+    setMapping(k.mapping);
+    setExcluded(k.excluded);
+    setReassign(k.reassign);
+    setExcludedHistory(k.excludedHistory);
+    setUnitKey(k.unitKey);
+    setZone(k.zone);
+    setSel(k.sel);
+    setSavedMapping(k.savedMapping);
+    if (k.exportState) setExportState(k.exportState);
+    setExportedFrom(k.exportedFrom);
+    setBusy(true);
+    setProgress(null);
+    runRef.current = k.run;
+    filesOpen.current = k.files;
+    revivingRef.current = true;
+    startWorker(k.run, k.files, true);
   };
 
   // A dossier dropped on the home page (it takes one drop for every tool).
@@ -634,6 +746,7 @@ export default function DwgToGdb() {
     const next = mergeTemplate(template ?? emptyTemplate(), templateDecisions(drawings, rows, mapping));
     setTemplate(next);
     const ok = storeTemplate(next);
+    if (ok) setSavedMapping(mapping);
     if (!silent) setNotice(ok ? `Đã lưu ${fmt(next.rules.length)} quy tắc vào mẫu ghép trên máy này.` : 'Trình duyệt không cho lưu — hãy dùng “Tải mẫu về (.json)”.');
     return next;
   };
@@ -679,6 +792,7 @@ export default function DwgToGdb() {
   const startExport = (opts: ExportOptions) => {
     if (!workerRef.current || !unit) return;
     setExportState({ progress: { stage: 'Bắt đầu', done: 0, total: 1 }, result: null, error: null });
+    setExportedFrom(exportInput);
     saveTemplate(true);
     workerRef.current.postMessage({
       type: 'export',
@@ -701,6 +815,27 @@ export default function DwgToGdb() {
     router.push('/kiem-tra');
   };
 
+  const [asking, setAsking] = useState<{ title: string; text: string; yes: string; run: () => void } | null>(null);
+  const lost = `${edits.toLocaleString('vi-VN')} chỉnh sửa (ghép layer, đổi lớp, xóa đối tượng) sẽ mất.`;
+  useEffect(() => {
+    if (!edits) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [edits]);
+  /** Files picked or dropped while a dossier is open replace it: asked first. */
+  const openFiles = (files: Picked[], dropped: boolean) => {
+    if (!data || (!edits && !dropped)) return load(files);
+    const n = files.filter((f) => /\.(dwg|dxf)$/i.test(f.path)).length;
+    if (!n) return load(files);
+    setAsking({
+      title: 'Thay hồ sơ đang mở?',
+      text: `Mở ${n} bản vẽ mới và đóng hồ sơ hiện tại.${edits ? ` ${lost}` : ''} Muốn bổ sung bản vẽ còn thiếu, hãy chép vào thư mục hồ sơ rồi mở lại cả thư mục.`,
+      yes: 'Thay bằng bản vẽ mới',
+      run: () => load(files),
+    });
+  };
+
   const dropHandlers = {
     onDragOver: (e: React.DragEvent) => {
       e.preventDefault();
@@ -712,7 +847,7 @@ export default function DwgToGdb() {
     onDrop: async (e: React.DragEvent) => {
       e.preventDefault();
       setOver(false);
-      if (!busy) load(await pickedFromDrop(e.dataTransfer));
+      if (!busy) openFiles(await pickedFromDrop(e.dataTransfer), true);
     },
   };
   const pickers = (
@@ -723,7 +858,7 @@ export default function DwgToGdb() {
         multiple
         className="hidden"
         onChange={(e) => {
-          if (e.target.files) load(pickedFromInput(e.target.files));
+          if (e.target.files) openFiles(pickedFromInput(e.target.files), false);
           e.target.value = '';
         }}
       />
@@ -734,7 +869,7 @@ export default function DwgToGdb() {
         multiple
         className="hidden"
         onChange={(e) => {
-          if (e.target.files) load(pickedFromInput(e.target.files));
+          if (e.target.files) openFiles(pickedFromInput(e.target.files), false);
           e.target.value = '';
         }}
       />
@@ -834,6 +969,13 @@ export default function DwgToGdb() {
             </>
           }
           after={messageBox}
+          footer={
+            kept && !busy ? (
+              <button className="ui-btn" onClick={() => reopen(kept)}>
+                <IconFolderOpen width={15} height={15} /> Tiếp tục “{dossierName(kept)}”{kept.edits > 0 && ` · ${kept.edits.toLocaleString('vi-VN')} chỉnh sửa chưa xuất`}
+              </button>
+            ) : undefined
+          }
         >
           {pickers}
         </ToolStart>
@@ -1040,7 +1182,9 @@ export default function DwgToGdb() {
             className="ui-btn-primary"
             disabled={!unit || !included.length || busy}
             onClick={() => {
-              setExportState({ progress: null, result: null, error: null });
+              // The last result stays (its files are still there to download) until something changed.
+              if ((!exportState.progress || exportState.result || exportState.error) && !unchanged) setExportState({ progress: null, result: null, error: null });
+              setExportSeen(runRef.current);
               setExportOpen(true);
             }}
             title={!unit ? 'Chọn KTT trước' : 'Ghi HoSoGIS.zip theo Thông tư 16'}
@@ -1316,11 +1460,16 @@ ${cm.reason}` : ''}`}>
                               <select
                                 autoFocus
                                 className="w-full rounded-md bg-white px-1 py-0.5 text-[12px] ring-1 ring-blue-400"
-                                value={m?.target ?? ''}
+                                value={m?.target ?? (status === 'review' ? UNDECIDED : '')}
                                 onChange={(e) => setTarget(r, e.target.value || null)}
                                 onBlur={() => setEditing(null)}
                                 onClick={(e) => e.stopPropagation()}
                               >
+                                {status === 'review' && !m?.target && (
+                                  <option value={UNDECIDED} disabled>
+                                    Chọn lớp…
+                                  </option>
+                                )}
                                 <option value="">— Bỏ qua layer này —</option>
                                 {targetGroups(r.kind, selDrawing?.dbOverride ?? role?.db ?? null).map((g) => (
                                   <optgroup key={g.label} label={g.label}>
@@ -1372,6 +1521,18 @@ ${cm.reason}` : ''}`}>
                                   </button>
                                 ))}
                               </div>
+                            )}
+                            {isReview(r) && editing !== r.key && (
+                              <button
+                                className="mx-1.5 mt-1 rounded-md bg-white px-1.5 py-0.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50"
+                                title={m?.target ? 'Giữ lớp gợi ý này' : 'Không đưa layer này vào geodatabase'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setTarget(r, m?.target ?? null);
+                                }}
+                              >
+                                {m?.target ? 'Đúng' : 'Bỏ qua'}
+                              </button>
                             )}
                             {m?.review && m.source !== 'manual' && <p className="mt-0.5 px-1.5 text-[11px] leading-snug text-amber-700">{m.reason}</p>}
                             {m?.target &&
@@ -1567,8 +1728,22 @@ ${cm.reason}` : ''}`}>
         );
       })()}
 
-      {exportOpen && (
+      {asking && (
+        <ChoiceDialog
+          title={asking.title}
+          description={asking.text}
+          choices={[
+            { key: 'stay', icon: <IconCheckCircle width={18} height={18} />, title: 'Giữ hồ sơ đang mở', subtitle: 'Quay lại làm tiếp', tone: 'primary', onSelect: () => setAsking(null) },
+            { key: 'go', icon: <IconX width={18} height={18} />, title: asking.yes, subtitle: edits ? 'Bỏ các chỉnh sửa chưa xuất' : 'Hồ sơ hiện tại đóng lại', tone: 'danger', onSelect: () => (setAsking(null), asking.run()) },
+          ]}
+          onClose={() => setAsking(null)}
+        />
+      )}
+
+      {exportSeen > 0 && data && (
         <ExportDialog
+          key={exportSeen}
+          open={exportOpen}
           state={exportState}
           provinceCode={provinceCode}
           ktt={unit ? `${unit.name} — KTT ${formatDegMin(unit.lon0)}, múi ${zone}°` : ''}
@@ -1599,6 +1774,34 @@ function MenuItem({ label, onClick }: { label: string; onClick: () => void }) {
     </button>
   );
 }
+
+interface KeptDossier {
+  run: number;
+  files: Picked[];
+  edits: number;
+  data: Loaded;
+  drawings: DrawingInfo[];
+  mapping: Map<string, MappingState>;
+  excluded: Map<string, Set<number>>;
+  reassign: Map<string, ReassignEntry>;
+  excludedHistory: { excluded: Map<string, Set<number>>; reassign: Map<string, ReassignEntry> }[];
+  unitKey: string;
+  zone: 3 | 6;
+  sel: string | null;
+  savedMapping: Map<string, MappingState> | null;
+  exportState: { progress: Progress | null; result: Done | null; error: string | null } | null;
+  exportedFrom: unknown[] | null;
+}
+/** The dossier left on this page, for as long as the tab lives (module state survives client-side navigation). */
+let keptDossier: KeptDossier | null = null;
+/** "HO SO LAY Y KIEN" of a folder; the file of a single drawing. */
+const dossierName = (k: KeptDossier) => {
+  const top = k.files[0].path.split('/')[0];
+  return top.replace(/\.(dwg|dxf)$/i, '');
+};
+
+/** Value of the class list for a row nobody decided yet: choosing "Bỏ qua" is then a change. */
+const UNDECIDED = '?';
 
 /** Classes a row can go to: those of the drawing's database first, then the others; geometry must fit. */
 function targetGroups(kind: GeomKind, db: string | null) {
@@ -1668,6 +1871,7 @@ function CoveragePanel({ coverage }: { coverage: { report: CoverageReport | null
 }
 
 function ExportDialog({
+  open,
   state,
   provinceCode,
   ktt,
@@ -1685,6 +1889,7 @@ function ExportDialog({
   onClose,
   onOpenChecker,
 }: {
+  open: boolean;
   state: { progress: Progress | null; result: Done | null; error: string | null };
   provinceCode: string | null;
   ktt: string;
@@ -1710,6 +1915,7 @@ function ExportDialog({
   const codes = usePlanningCodes({ maHoSoQH: '', maThongTinQH: '' }, provinceCode ?? '86');
   const [createMissing, setCreateMissing] = useState(true);
   const [sourceInGhiChu, setSourceInGhiChu] = useState(false);
+  const [markers, setMarkers] = useState(false);
   const [withDxf, setWithDxf] = useState(true);
   const [withQgz, setWithQgz] = useState(true);
   const [withCad, setWithCad] = useState(true);
@@ -1717,6 +1923,7 @@ function ExportDialog({
   const place = usePlanPlace(defaultPlace);
   const { progress, result, error } = state;
   const running = !!progress && !result && !error;
+  const box = useDialog(open, running ? null : onClose);
   const [urls, setUrls] = useState<{ zip: string; dxf: string | null } | null>(null);
   useEffect(() => {
     if (!result) return;
@@ -1736,11 +1943,12 @@ function ExportDialog({
   const rep = result?.report;
   const errors = rep ? [...rep.issues, ...rep.gdbs.flatMap((g) => g.issues)].filter((i) => i.level === 'error') : [];
   const errorCount = rep ? rep.gdbs.reduce((t, g) => t + g.counts.errors, rep.issues.filter((i) => i.level === 'error').length) : 0;
+  const leftOver = result ? result.notes.filter((n) => noteLevel(n) === 'bad').length : 0;
   const onlyProjectFile = errors.length > 0 && errors.every((i) => /aprx|ppkx|tệp tổng hợp/i.test(i.text)) && errorCount === errors.length;
   const hasQgz = !!result?.notes.some((n) => /\.qgz/.test(n));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/30 p-4 backdrop-blur-[2px]" role="dialog" aria-modal aria-label="Xuất HoSoGIS">
+    <div ref={box} className={`fixed inset-0 z-50 items-center justify-center bg-zinc-950/30 p-4 backdrop-blur-[2px] ${open ? 'flex' : 'hidden'}`} role="dialog" aria-modal aria-label="Xuất HoSoGIS">
       <div className="ui-floating ui-pop-in flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden">
         <div className="flex items-start gap-3 border-b border-zinc-100 px-5 py-4">
           <div className="flex-1">
@@ -1765,6 +1973,12 @@ function ExportDialog({
                 <input type="checkbox" className="ui-check mt-0.5" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} disabled={running} />
                 <span className="text-zinc-700">
                   Tạo đủ 4 CSDL <span className="text-zinc-400">(MocGioi, NenDiaHinh rỗng — NenDiaHinh theo mẫu của Bộ Xây dựng)</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="ui-check mt-0.5" checked={markers} onChange={(e) => setMarkers(e.target.checked)} disabled={running} />
+                <span className="text-zinc-700">
+                  Tạo mốc giới dự kiến từ ranh quy hoạch <span className="text-zinc-400">(chỗ ranh đổi hướng, tên M1, M2…; cần xem lại vị trí)</span>
                 </span>
               </label>
               <label className="flex items-start gap-2">
@@ -1876,10 +2090,10 @@ function ExportDialog({
           {result && rep && (
             <div className="space-y-3">
               <div
-                className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium ${errorCount && !onlyProjectFile ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}
+                className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium ${(errorCount && !onlyProjectFile) || leftOver ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}
               >
-                {errorCount && !onlyProjectFile ? <IconAlert width={16} height={16} /> : <IconCheckCircle width={16} height={16} />}
-                {errorCount && !onlyProjectFile ? `Đã xuất — còn ${errorCount} lỗi cần xử lý` : hasQgz && !errorCount ? 'Đã xuất — HoSoGIS đạt Thông tư 16' : 'Đã xuất — các geodatabase đạt Thông tư 16'}
+                {(errorCount && !onlyProjectFile) || leftOver ? <IconAlert width={16} height={16} /> : <IconCheckCircle width={16} height={16} />}
+                {errorCount && !onlyProjectFile ? `Đã xuất — còn ${errorCount} lỗi cần xử lý` : leftOver ? `Đã xuất — còn ${leftOver} việc chưa xử lý được` : hasQgz && !errorCount ? 'Đã xuất — HoSoGIS đạt Thông tư 16' : 'Đã xuất — các geodatabase đạt Thông tư 16'}
               </div>
               {onlyProjectFile && (
                 <p className="text-[12.5px] text-zinc-500">
@@ -1910,13 +2124,8 @@ function ExportDialog({
                   ))}
                 </ul>
               </details>
+              <NoteList notes={result.notes} />
               <ul className="space-y-1 text-[12.5px] text-zinc-700">
-                {result.notes.map((n, k) => (
-                  <li key={k} className="flex gap-2">
-                    <IconCheckCircle width={13} height={13} className="mt-0.5 shrink-0 text-emerald-600" />
-                    {n}
-                  </li>
-                ))}
                 <li className="flex gap-2">
                   <IconCheckCircle width={13} height={13} className="mt-0.5 shrink-0 text-emerald-600" />
                   Bảng ghép đã được lưu vào mẫu ghép để dùng cho đồ án sau.
@@ -1986,6 +2195,7 @@ function ExportDialog({
                     maThongTinQH: codes.maTT.trim(),
                     createMissing,
                     sourceInGhiChu,
+                    markers,
                     dxf: withDxf,
                     qgz: withQgz,
                     cad: withCad,

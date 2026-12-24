@@ -8,6 +8,7 @@
 // (per-class counts, the Thông tư 16 check, boundary, province / KTT). Everything (name, province, KTT, codes) is read from
 // the drawings the way the web app reads it; HS_LON0 / HS_PROVINCE_CODE override the KTT / province code when the drawings
 // do not say. HS_DXF=1 also writes the summary drawing BanVeTongHop.dxf next to HoSoGIS.
+import { proposedMarkers } from '@/lib/dwg2gdb/markers';
 import { tt16Wkt } from '@/lib/gdb/tt16Schema';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -29,6 +30,7 @@ import {
   loadFolder,
   planCadGpkg,
   planStage1,
+  findPlanTitle,
   planUnitFromTitle,
   projectNameFromTexts,
   provinceFromTexts,
@@ -87,11 +89,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
     // ── Name, province, KTT: from the title blocks and the location, as the page pre-selects them.
     const mainTexts = [...folder.drawings.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc)), ...folder.frameTexts];
     const province = provinceFromTexts(mainTexts);
-    const projectTitle =
-      mainTexts
-        .flatMap((t) => t.split('\n'))
-        .map((t) => t.replace(/\s+/g, ' ').trim())
-        .find((t) => /^QUY HOẠCH (CHUNG|PHÂN KHU|CHI TIẾT)/i.test(t) && t.length < 160) ?? '';
+    const projectTitle = findPlanTitle(mainTexts) ?? '';
     const at: [number, number] = [(Math.min(...ring.map((p) => p[0])) + Math.max(...ring.map((p) => p[0]))) / 2, (Math.min(...ring.map((p) => p[1])) + Math.max(...ring.map((p) => p[1]))) / 2];
     const guesses = guessesInProvince(locateVn2000(at[1], at[0]), province);
     const lon0 = process.env.HS_LON0 ? Number(process.env.HS_LON0) : (guesses[0]?.lon0 ?? 105.5);
@@ -109,7 +107,8 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
     const { default: initGdalJs } = await import('gdal3.js/node.js');
     const errs: string[] = [];
     const Gdal = await initGdalJs({ path: 'node_modules/gdal3.js/dist/package', dest: `${WORK}/out`, logHandler: () => {}, errorHandler: (m: string) => errs.push(m) });
-    const s1 = planStage1(built.classes, tt16Wkt(lon0, 3), { planUnit: planUnitFromTitle(projectTitle), provinceCode });
+    if (process.env.HS_MARKERS) built.classes.push(...proposedMarkers(built.classes));
+    const s1 = planStage1(built.classes, tt16Wkt(lon0, 3), { planUnit: planUnitFromTitle(projectTitle), provinceCode, title: projectTitle });
     for (const i of s1.inputs) writeFileSync(`${WORK}/in/${i.fileName}`, i.json);
     const o1 = await Gdal.open(s1.inputs.map((i) => `${WORK}/in/${i.fileName}`), [], []);
     const ds1 = new Map<string, unknown>(o1.datasets.map((d: { path: string }) => [d.path.replace(/^.*[\\/]/, '').replace(/\.geojson$/, ''), d]));

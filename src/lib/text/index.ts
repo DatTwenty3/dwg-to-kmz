@@ -103,25 +103,59 @@ function decodeString(s: string, input: DecodeInput, warnings: string[]): { text
   return decodePieces(parsed.pieces, input.styleFont, input.styleEncoding);
 }
 
+const ESCAPE_RE = /\\\\|\\U\+([0-9A-Fa-f]{4})/g;
+
+/**
+ * "\\U+1EA4": AutoCAD writes every character its 8-bit codepage lacks this way in files before 2007, in TEXT as well as in
+ * MTEXT. A code from U+0100 up means real Unicode text, so the bytes around it are the codepage's. Codes below that
+ * (Ò, Õ, Ì … which cp1258 lacks) say nothing: they are the letters of "PHÒNG" as well as the tone marks of a VNI
+ * string, so they go back among the bytes and the content decides. null = no escape in the string.
+ */
+function expandEscapes(raw: string, isMText: boolean, codepage?: string): { wide: boolean; latin1: string; unicode: string } | null {
+  if (!raw.includes('\\U+')) return null;
+  const segment = (s: string) => (codepage && s ? decodeCodepage(Uint8Array.from(s, (c) => c.charCodeAt(0)), codepage) : s);
+  let wide = false;
+  let latin1 = '';
+  let unicode = '';
+  let from = 0;
+  for (const m of raw.matchAll(ESCAPE_RE)) {
+    const code = m[1] ? parseInt(m[1], 16) : 0;
+    // An escaped backslash, and in MTEXT the ASCII characters (they could open a formatting code).
+    if (code < 0x20 || (isMText && code < 0x80)) continue;
+    const ch = String.fromCharCode(code);
+    const before = raw.slice(from, m.index);
+    if (code > 0xff) wide = true;
+    latin1 += before + ch;
+    unicode += segment(before) + ch;
+    from = m.index + m[0].length;
+  }
+  if (!from) return null;
+  return { wide, latin1: latin1 + raw.slice(from), unicode: unicode + segment(raw.slice(from)) };
+}
+
 /** Decode one TEXT / ATTRIB / MTEXT string to clean Unicode NFC. */
 export function decodeCadText(input: DecodeInput): DecodeResult {
   const warnings: string[] = [];
   let result: { text: string; encoding: VnEncoding };
 
   if (typeof input.raw === 'string') {
-    result = decodeString(input.raw, input, warnings);
+    const esc = input.isMText ? null : expandEscapes(input.raw, false); // (the MTEXT parser keeps the codes as they are)
+    // The style can hold VNI strings next to this one: a character no 8-bit font has settles it.
+    result = decodeString(esc?.unicode ?? input.raw, esc?.wide ? { ...input, styleEncoding: undefined } : input, warnings);
   } else {
     const label = codepageLabel(input.codepage);
     if (SINGLE_BYTE_LABELS.has(label)) {
       // Legacy 8-bit text: look at the raw bytes first (TCVN3/VNI live there); only if the
       // content is not legacy-encoded decode it through the declared codepage.
       const legacyWarnings: string[] = [];
-      const legacy = decodeString(bytesToLatin1(input.raw), input, legacyWarnings);
-      if (legacy.encoding === 'vni' || legacy.encoding === 'tcvn3') {
+      const latin1 = bytesToLatin1(input.raw);
+      const esc = expandEscapes(latin1, input.isMText, input.codepage);
+      const legacy = esc?.wide ? null : decodeString(esc?.latin1 ?? latin1, input, legacyWarnings);
+      if (legacy && (legacy.encoding === 'vni' || legacy.encoding === 'tcvn3')) {
         warnings.push(...legacyWarnings);
         result = legacy;
       } else {
-        result = decodeString(decodeCodepage(input.raw, input.codepage), input, warnings);
+        result = decodeString(esc?.unicode ?? decodeCodepage(input.raw, input.codepage), input, warnings);
       }
     } else {
       result = decodeString(decodeCodepage(input.raw, input.codepage), input, warnings);
@@ -146,7 +180,8 @@ export function decodeCadText(input: DecodeInput): DecodeResult {
 /** Plain text used to judge a string's encoding (formatting codes removed, default font only). */
 function detectionSample(raw: string, isMText: boolean | undefined): string {
   const mtext = isMText ?? /\\[PfFHWACpLlOoSU~]|[{}]/.test(raw);
-  const pieces = (mtext ? parseMText(raw) : parseText(raw)).pieces;
+  const plain = expandEscapes(raw, mtext)?.latin1 ?? raw;
+  const pieces = (mtext ? parseMText(plain) : parseText(plain)).pieces;
   return pieces
     .filter((p) => !p.literal && p.font === undefined)
     .map((p) => p.text)

@@ -63,7 +63,7 @@ describe('short share links', () => {
   it('stores a map under an 8-character id and reads it back', async () => {
     const id = await saveShortLink({ p: 'abc', t: 'Tuyến ống' });
     expect(id).toMatch(/^[A-Za-z0-9]{8}$/);
-    expect(await loadShortLink(id)).toEqual({ p: 'abc', t: 'Tuyến ống' });
+    expect(await loadShortLink(id)).toEqual({ state: 'found', rec: { p: 'abc', t: 'Tuyến ống' } });
     expect(fake.fetchMock.mock.calls[0][1].headers).toMatchObject({ Authorization: 'Bearer token' });
   });
 
@@ -72,7 +72,7 @@ describe('short share links', () => {
     const b = await saveShortLink({ p: 'same', t: 'Mới' });
     expect(b).toBe(a);
     expect(fake.db.size).toBe(1);
-    expect((await loadShortLink(a))?.t).toBe('Mới');
+    expect(await loadShortLink(a)).toMatchObject({ rec: { t: 'Mới' } });
   });
 
   it('takes a longer id when the short one is held by another map', async () => {
@@ -94,8 +94,18 @@ describe('short share links', () => {
     expect(fake.ttl.get(`share:${id}`)).toBe(SHORT_LINK_IDLE_TTL_S);
   });
 
+  it('a store that does not answer is not a link that expired, and no copy is made under another id', async () => {
+    const id = await saveShortLink({ p: 'x', t: '' });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'max requests limit exceeded' }, { status: 400 })));
+    expect(await loadShortLink(id)).toEqual({ state: 'down' });
+    expect(log).toHaveBeenCalled();
+    await expect(saveShortLink({ p: 'x', t: '' })).rejects.toThrow();
+    log.mockRestore();
+  });
+
   it('rejects malformed ids without asking the store', async () => {
-    expect(await loadShortLink('../../etc')).toBeNull();
+    expect(await loadShortLink('../../etc')).toEqual({ state: 'missing' });
     expect(fake.fetchMock).not.toHaveBeenCalled();
   });
 

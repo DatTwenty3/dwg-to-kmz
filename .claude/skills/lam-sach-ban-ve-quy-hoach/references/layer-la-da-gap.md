@@ -215,3 +215,4 @@ Lưới tọa độ (đường thẳng đúng trục, cách đều 1.000/2.000 m
 - **Đọc chú giải của từng bản đồ trước khi tin tên layer**: loại nước (mưa / thải), hiện hữu / xây mới, tim / mép đường đều chỉ có ở chú giải.
 - **Xref hiện trạng nằm dưới bản quy hoạch** (`XR_hientrang…`, `Xr_Khao sat…`): cleaner giữ nó làm nền `NEN_Hientrang_*` ở bản quy hoạch và ghi riêng một bản đồ `HT_Hien trang tu xref_TT16.dxf` để `HienTrang.gdb` có dữ liệu.
 - **Hồ sơ mới không gửi lại bản hiện trạng**: dùng lại DXF hiện trạng đã sạch của lần trước (cùng ranh), sửa tên layer theo bài học mới, và nói rõ với người dùng.
+- **Chú thích có mũi tên (MULTILEADER)**: chữ của chú thích được giữ, đường dẫn ra layer `KYHIEU_Duongdan` (vẽ từ đầu mũi tên tới chữ). Web app dùng nó để biết tên đứng ngoài lô thuộc về lô nào — đừng bỏ layer này như rác.

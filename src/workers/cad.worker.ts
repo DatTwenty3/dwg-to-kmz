@@ -3,7 +3,9 @@
 // (one per docId, so several files can be open), and re-project it whenever its CRS changes.
 import { detectFormat, parseDwg, parseDxf } from '@/lib/cad';
 import type { CadDocument, WorkerRequest, WorkerResponse } from '@/lib/cad/types';
+import { releaseLibreDwg } from '@/lib/cad/dwg/load';
 import { transformDocument } from '@/lib/geo';
+import { isOutOfMemory, READ_OUT_OF_MEMORY } from '@/lib/util/memory';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -31,7 +33,12 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         onProgress('Đọc geodatabase', 5);
         doc = await gdbToCad(await gdbEntriesFromZip(req.data, req.fileName), { onProgress });
       } else {
-        doc = format === 'dwg' ? await parseDwg(req.data, opts) : await parseDxf(req.data, opts);
+        try {
+          doc = format === 'dwg' ? await parseDwg(req.data, opts) : await parseDxf(req.data, opts);
+        } finally {
+          // The module's memory never shrinks: it is not kept between files.
+          releaseLibreDwg();
+        }
       }
       rawDocs.set(req.docId, doc);
       post({ id: req.id, type: 'parsed', doc });
@@ -44,6 +51,6 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       post({ id: req.id, type: 'released' });
     }
   } catch (err) {
-    post({ id: req.id, type: 'error', message: err instanceof Error ? err.message : String(err) });
+    post({ id: req.id, type: 'error', message: isOutOfMemory(err) ? READ_OUT_OF_MEMORY : err instanceof Error ? err.message : String(err) });
   }
 };

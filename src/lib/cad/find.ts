@@ -60,7 +60,13 @@ export function findText(
   for (const { name, doc } of docs) {
     for (const e of doc.entities) {
       if (e.kind === 'text') add(e.text, `${name} · ${e.layer}`, e.position);
-      else if (e.kind === 'table') for (const c of e.cells) add(c.text, `${name} · bảng · ${e.layer}`, e.origin);
+      else if (e.attrs && (e.kind === 'polyline' || e.kind === 'polygon')) {
+        // The name an object carries in its attributes (KML placemark, geodatabase row); a generic one (= phanLoai) is no name.
+        const get = (k: string) => e.attrs!.find(([f]) => f === k)?.[1];
+        const own = get('Tên') ?? get('tenDoiTuong');
+        const pts = e.kind === 'polygon' ? e.rings[0] : e.points;
+        if (own && own !== get('phanLoai') && pts?.length) add(own, `${name} · ${e.layer}`, e.kind === 'polygon' ? centroid(pts) : pts[Math.floor(pts.length / 2)]);
+      } else if (e.kind === 'table') for (const c of e.cells) add(c.text, `${name} · bảng · ${e.layer}`, e.origin);
     }
     if (scored.length > 2000) break; // a huge drawing: enough candidates to rank
   }

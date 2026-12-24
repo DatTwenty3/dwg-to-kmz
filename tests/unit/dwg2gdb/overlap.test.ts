@@ -43,6 +43,12 @@ describe('mergeOverlappingAreas', () => {
     expect(r.features[0].tenDoiTuong).toBe('TRƯỜNG A');
   });
 
+  it('two names do not meet through an unnamed parcel between them', () => {
+    const row = Array.from({ length: 12 }, (_, i) => feat([sq(i * 4.94, 0, 5, 20)], 'Đất ở', { tenDoiTuong: i % 3 ? null : `Lô ${i / 3 + 1}` }));
+    const r = mergeOverlappingAreas(row);
+    expect(r.features.map((f) => f.tenDoiTuong).filter(Boolean)).toEqual(['Lô 1', 'Lô 2', 'Lô 3', 'Lô 4']);
+  });
+
   it('a chain A–B–C is one region; the sources of every part stay (a region goes when any of them is taken out)', () => {
     const f = (x: number, ref: number) => feat([sq(x, 0, 10)], 'Đất ở', { refs: [[['d', ref]]] });
     const r = mergeOverlappingAreas([f(0, 1), f(8, 2), f(16, 3), f(100, 4)]);

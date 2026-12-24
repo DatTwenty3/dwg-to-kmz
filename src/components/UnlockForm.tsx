@@ -1,11 +1,13 @@
 'use client';
 // Password page of the work tools: one shared password, remembered on this device unless unticked.
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Logo } from './icons';
 
 export default function UnlockForm({ next }: { next: string }) {
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
+  const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -27,7 +29,7 @@ export default function UnlockForm({ next }: { next: string }) {
         window.location.replace(next);
         return;
       }
-      setError(res.status === 429 ? 'Nhập sai nhiều lần. Thử lại sau ít phút.' : 'Mật khẩu không đúng.');
+      setError(res.status === 429 ? 'Nhập sai nhiều lần. Thử lại sau ít phút.' : res.status === 401 ? 'Mật khẩu không đúng.' : 'Máy chủ đang lỗi. Thử lại sau ít phút.');
     } catch {
       setError('Không kết nối được. Thử lại.');
     }
@@ -44,16 +46,22 @@ export default function UnlockForm({ next }: { next: string }) {
             <p className="text-xs text-zinc-500">Để dùng công cụ Kiểm tra CSDL và Bóc tách DWG.</p>
           </div>
         </div>
-        <input
-          type="password"
-          autoFocus
-          autoComplete="current-password"
-          className="ui-input w-full"
-          placeholder="Mật khẩu"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          aria-invalid={!!error}
-        />
+        <div className="relative">
+          <input
+            type={shown ? 'text' : 'password'}
+            autoFocus
+            autoComplete="current-password"
+            className="ui-input w-full !pr-14"
+            placeholder="Mật khẩu"
+            aria-label="Mật khẩu"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={!!error}
+          />
+          <button type="button" className="absolute inset-y-0 right-0 px-3 text-xs text-zinc-500 hover:text-zinc-900" aria-pressed={shown} onClick={() => setShown((v) => !v)}>
+            {shown ? 'Ẩn' : 'Hiện'}
+          </button>
+        </div>
         {error && (
           <p role="alert" className="text-sm text-red-600">
             {error}
@@ -66,6 +74,9 @@ export default function UnlockForm({ next }: { next: string }) {
         <button type="submit" className="ui-btn ui-btn-primary w-full" disabled={busy || !password}>
           {busy ? 'Đang kiểm tra…' : 'Mở khóa'}
         </button>
+        <Link href="/" className="block text-center text-xs text-zinc-500 hover:text-zinc-900">
+          Về trang chủ
+        </Link>
       </form>
     </main>
   );

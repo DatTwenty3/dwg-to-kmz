@@ -106,6 +106,16 @@ export interface TemplateRule extends MappingEntry {
   kind: GeomKind;
   /** '#rrggbb' of the colour group of a hatch row (colour classification): the rule is for that colour only. */
   color?: string;
+  /**
+   * 'manual' = the user chose it. Missing in templates saved before 12/2026, which also kept every guess of the built-in
+   * rules: such a rule is only trusted where it can be told from an old guess (index.ts applySaved).
+   */
+  source?: 'manual';
+}
+
+/** A rule found for a row. */
+export interface SavedEntry extends MappingEntry {
+  manual: boolean;
 }
 
 export interface MappingTemplate {
@@ -131,16 +141,16 @@ export function templateLookup(t: MappingTemplate | null) {
     byLayer.set(`${db}|${r.layer}|${r.kind}|${r.color ?? ''}`, r);
   }
   /** `color` = colour group of the row: only rules saved for that colour match; without it only colourless rules. */
-  return (role: RoleId, layer: string, kind: GeomKind, color?: string): MappingEntry | null => {
+  return (role: RoleId, layer: string, kind: GeomKind, color?: string): SavedEntry | null => {
     const c = compactName(layer);
     const col = color?.toLowerCase() ?? '';
     const hit = exact.get(ruleKey(role, c, kind, col));
-    if (hit) return { target: hit.target, phanLoai: hit.phanLoai };
+    if (hit) return { target: hit.target, phanLoai: hit.phanLoai, manual: hit.source === 'manual' };
     // Same layer on another map of the same database (e.g. QH05 → QH06): only when the class fits this map's
     // database, so a land-use rule of the planning map does not leak into the existing-state one.
     const db = ROLES.find((x) => x.id === role)?.db;
     const other = db ? byLayer.get(`${db}|${c}|${kind}|${col}`) : undefined;
-    return other ? { target: other.target, phanLoai: other.phanLoai } : null;
+    return other ? { target: other.target, phanLoai: other.phanLoai, manual: other.source === 'manual' } : null;
   };
 }
 
@@ -177,6 +187,7 @@ export function readTemplate(json: unknown): MappingTemplate {
       ...(typeof x.color === 'string' && HEX.test(x.color.toLowerCase()) ? { color: x.color.toLowerCase() } : {}),
       target,
       phanLoai: typeof x.phanLoai === 'string' ? x.phanLoai.normalize('NFC').slice(0, 250) : '',
+      ...(x.source === 'manual' ? { source: 'manual' as const } : {}),
     });
   }
   return {

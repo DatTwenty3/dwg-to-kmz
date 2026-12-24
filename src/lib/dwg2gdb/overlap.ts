@@ -42,7 +42,7 @@ const rounded = (m: Multi): Multi =>
     .map((p) => p.map((r) => r.map(([x, y]) => [r3(x), r3(y)])).filter((r, k) => r.length >= 4 && (k === 0 || ring(r) > 1e-6)))
     .filter((p) => p.length > 0 && ring(p[0]) > 1e-6);
 
-const namesAgree = (a: GisFeature, b: GisFeature) => !a.tenDoiTuong || !b.tenDoiTuong || a.tenDoiTuong === b.tenDoiTuong;
+const namesAgree = (a: string | null, b: string | null) => !a || !b || a === b;
 
 export interface MergeResult {
   features: GisFeature[];
@@ -90,6 +90,8 @@ export function mergeOverlappingAreas(features: readonly GisFeature[]): MergeRes
     (byLoai.get(k) ?? byLoai.set(k, []).get(k)!).push(i);
   });
   const parent = features.map((_, i) => i);
+  // The name of each group so far: two named parcels must not meet through an unnamed one between them.
+  const nameOf = features.map((f) => f.tenDoiTuong || null);
   const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
   const geoms = new Map<number, { m: Multi; box: [number, number, number, number]; area: number }>();
   const geomOf = (i: number) => {
@@ -111,7 +113,7 @@ export function mergeOverlappingAreas(features: readonly GisFeature[]): MergeRes
         const B = geomOf(order[b]);
         if (B.box[0] > A.box[2]) break;
         if (B.box[1] > A.box[3] || B.box[3] < A.box[1]) continue;
-        if (find(order[a]) === find(order[b]) || !namesAgree(features[order[a]], features[order[b]])) continue;
+        if (find(order[a]) === find(order[b]) || !namesAgree(nameOf[find(order[a])], nameOf[find(order[b])])) continue;
         const ox = Math.min(A.box[2], B.box[2]) - Math.max(A.box[0], B.box[0]);
         const oy = Math.min(A.box[3], B.box[3]) - Math.max(A.box[1], B.box[1]);
         if (ox * oy < MIN_OVERLAP_M2 || ++checks > MAX_PAIR_CHECKS) continue;
@@ -121,7 +123,11 @@ export function mergeOverlappingAreas(features: readonly GisFeature[]): MergeRes
         } catch {
           continue; // a damaged outline: left as it is
         }
-        if (multiArea(inter) >= Math.max(MIN_OVERLAP_M2, MIN_OVERLAP_SHARE * Math.min(A.area, B.area))) parent[find(order[b])] = find(order[a]);
+        if (multiArea(inter) >= Math.max(MIN_OVERLAP_M2, MIN_OVERLAP_SHARE * Math.min(A.area, B.area))) {
+          const [to, from] = [find(order[a]), find(order[b])];
+          parent[from] = to;
+          nameOf[to] ??= nameOf[from];
+        }
       }
     }
   }

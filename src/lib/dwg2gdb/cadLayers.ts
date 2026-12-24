@@ -11,9 +11,9 @@ import { ringsToPolygons } from './geometry';
 import type { DrawingInput, SourceRef } from './features';
 import { isLeaderLine, isSheetFrameOnBoundaryLayer, looksLikeRouteSign, signFrameBox } from './cleanCad';
 import { looseRoadPieces } from './looseRoads';
-import { entityRowKey, PLAN_BOUNDARY_LAYER } from './inventory';
+import { entityRowKey } from './inventory';
 import { roleById, type DbName, type RoleId } from './roles';
-import { compactName, layerLandUse, parseTarget } from './suggest';
+import { compactName, layerLandUse, parseTarget, PLAN_BOUNDARY_LAYER } from './suggest';
 import { objectKey } from './summary';
 import { entryFor, type MappingEntry, type ReassignEntry } from './template';
 

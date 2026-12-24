@@ -236,7 +236,8 @@ export default function ToolStart({
   );
   if (panel)
     return (
-      <main className="relative flex flex-1 overflow-hidden">
+      // (clip, not hidden: the bar with "Hiển thị lên bản đồ" sticks to the bottom of the window)
+      <main className="relative flex flex-1 [overflow:clip]">
         <Backdrop />
         {home}
         <div className="relative mx-auto w-full max-w-2xl px-4 pb-10 pt-20 sm:px-6">
@@ -291,6 +292,9 @@ export default function ToolStart({
           </div>
         </div>
       </div>
+      <Link href="/giay-phep" className="absolute bottom-3 right-4 z-10 text-[11px] text-zinc-400 hover:text-zinc-700">
+        Giấy phép · Mã nguồn
+      </Link>
     </main>
   );
 }

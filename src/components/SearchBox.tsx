@@ -1,6 +1,6 @@
 'use client';
 // Map search: coordinates (lat/lng or VN-2000 X = Bắc / Y = Đông), provinces, text inside the drawings and
-// sketches, and place names (OpenStreetMap Nominatim, only when nothing local matches well enough to stop).
+// sketches, and place names (OpenStreetMap Nominatim, only when the user asks for them).
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { FoundItem } from '@/lib/cad/find';
 import type { CrsOptions, Vec2 } from '@/lib/cad/types';
@@ -84,7 +84,7 @@ export default function SearchBox({
   const [expanded, setExpanded] = useState(false);
   const phone = useIsPhone();
   const [active, setActive] = useState(0);
-  const [osm, setOsm] = useState<{ q: string; items: OsmPlace[] } | null>(null);
+  const [osm, setOsm] = useState<{ q: string; items: OsmPlace[]; failed?: boolean } | null>(null);
   const [osmBusy, setOsmBusy] = useState(false);
   /** VN-2000 zone for X/Y queries: 'auto' (drawing / province guess) or a fixed zone picked next to the field. */
   const [zone, setZone] = useState<ZoneChoice>(() => (typeof window === 'undefined' ? 'auto' : loadZone()));
@@ -198,33 +198,34 @@ export default function SearchBox({
     return out;
   }, [deferred, coord, drawingCrs, find, zone, fixedZone]);
 
-  // Place names from OpenStreetMap (Nominatim: ≤ 1 request/s, debounced, Vietnam only).
-  useEffect(() => {
-    if (!open || coord || deferred.length < 3) return;
-    const ctrl = new AbortController();
-    const t = window.setTimeout(async () => {
-      setOsmBusy(true);
-      try {
-        const url = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({
-          q: deferred,
-          format: 'jsonv2',
-          countrycodes: 'vn',
-          'accept-language': 'vi',
-          limit: '5',
-        })}`;
-        const res = await fetch(url, { signal: ctrl.signal });
-        if (res.ok) setOsm({ q: deferred, items: (await res.json()) as OsmPlace[] });
-      } catch {
-        /* offline / aborted: local results only */
-      } finally {
-        if (!ctrl.signal.aborted) setOsmBusy(false);
-      }
-    }, 700);
-    return () => {
-      window.clearTimeout(t);
-      ctrl.abort();
-    };
-  }, [deferred, coord, open]);
+  // Place names from OpenStreetMap, only when asked for (its public server forbids search-as-you-type, and what is
+  // typed here may be a name from the drawing): the last row of the list, or Enter when nothing local matches.
+  const osmCache = useRef(new Map<string, OsmPlace[]>());
+  const canAskOsm = !coord && deferred.length >= 3 && osm?.q !== deferred;
+  const askOsm = async () => {
+    const text = deferred;
+    const known = osmCache.current.get(text);
+    if (known) return setOsm({ q: text, items: known });
+    setOsmBusy(true);
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({
+        q: text,
+        format: 'jsonv2',
+        countrycodes: 'vn',
+        'accept-language': 'vi',
+        limit: '5',
+      })}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) throw new Error(String(res.status));
+      const items = (await res.json()) as OsmPlace[];
+      osmCache.current.set(text, items);
+      setOsm({ q: text, items });
+    } catch {
+      setOsm({ q: text, items: [], failed: true });
+    } finally {
+      setOsmBusy(false);
+    }
+  };
 
   const results = useMemo<Result[]>(() => {
     const places: Result[] =
@@ -310,13 +311,15 @@ export default function SearchBox({
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setOpen(true);
-      setActive((a) => Math.min(results.length - 1, a + 1));
+      setActive((a) => Math.min(results.length - (canAskOsm ? 0 : 1), a + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActive((a) => Math.max(0, a - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      pick(results[active] ?? results[0]);
+      if (canAskOsm && (active === results.length || !results.length)) {
+        if (!osmBusy) void askOsm();
+      } else pick(results[active] ?? results[0]);
     } else if (e.key === 'Escape') {
       if (open) setOpen(false);
       else {
@@ -441,7 +444,11 @@ export default function SearchBox({
         >
           {results.length === 0 ? (
             <p className="px-3.5 py-3 text-xs leading-relaxed text-zinc-500">
-              {osmBusy ? 'Đang tìm địa danh…' : 'Không tìm thấy. Thử tọa độ như “10.0129, 105.7402” hoặc “X 1107400 Y 580900”.'}
+              {osmBusy
+                ? 'Đang tìm địa danh…'
+                : osm?.q === deferred && osm.failed
+                  ? 'Không hỏi được OpenStreetMap lúc này. Thử lại sau ít phút.'
+                  : `Không tìm thấy${canAskOsm ? ' trong bản vẽ' : ''}. Thử tọa độ như “10.0129, 105.7402” hoặc “X 1107400 Y 580900”.`}
             </p>
           ) : (
             results.map((r, i) => {
@@ -467,7 +474,21 @@ export default function SearchBox({
               );
             })
           )}
-          {!coord && deferred.length >= 3 && <p className="px-3.5 pb-1 pt-2 text-[10px] text-zinc-400">Địa danh © OpenStreetMap</p>}
+          {canAskOsm && (
+            <button
+              role="option"
+              aria-selected={active === results.length}
+              className={`flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-[13px] text-zinc-700 transition ${active === results.length ? 'bg-blue-50' : 'hover:bg-zinc-50'}`}
+              onMouseEnter={() => setActive(results.length)}
+              onClick={() => void askOsm()}
+              disabled={osmBusy}
+            >
+              <IconGlobe className="shrink-0 text-zinc-400" width={15} height={15} />
+              <span className="truncate">Tìm địa danh “{deferred}”</span>
+              <span className="ml-auto shrink-0 text-[10px] text-zinc-400">OpenStreetMap</span>
+            </button>
+          )}
+          {!!osm?.items.length && osm.q === deferred && <p className="px-3.5 pb-1 pt-2 text-[10px] text-zinc-400">Địa danh © OpenStreetMap</p>}
         </div>
       )}
     </div>

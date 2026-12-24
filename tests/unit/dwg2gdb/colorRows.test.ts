@@ -133,7 +133,8 @@ describe('templates with colour', () => {
     base.set(key, { target: LAND_USE, phanLoai: 'Đất công cộng', source: 'manual', reason: '' });
     const decisions = templateDecisions(a.drawings, a.rows, base);
     const mine = decisions.filter((r) => r.layer === 'datnntronglua');
-    expect(mine.map((r) => r.color).sort()).toEqual([LUA, O].sort());
+    // Only what the user chose is kept: the guess for the other colour is made again, never stored.
+    expect(mine.map((r) => r.color)).toEqual([O]);
     const next = initialMapping(a, mergeTemplate(emptyTemplate(), decisions));
     expect(next.get(key)).toMatchObject({ phanLoai: 'Đất công cộng', source: 'template' });
     expect(next.get(rowKey('d1', 'DAT_NN_Tronglua', 'A', 'c' + LUA.slice(1)))?.phanLoai).toBe('Đất trồng lúa');

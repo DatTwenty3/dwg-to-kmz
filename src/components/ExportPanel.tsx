@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CadDocument, CrsOptions } from '@/lib/cad/types';
 import { toDxf, toKml, toKmz, type ExportOptions } from '@/lib/export';
 import { epsgForProj4, projectDocument } from '@/lib/geo';
@@ -107,6 +107,8 @@ export default function ExportPanel({
   const [scope, setScope] = useState<'visible' | 'all'>('visible');
   const [textAsLabels, setTextAsLabels] = useState(true);
   const [tableAsHtml, setTableAsHtml] = useState(true);
+  const [attributes, setAttributes] = useState(true);
+  const hasAttributes = useMemo(() => !!docOut?.entities.some((e) => e.attrs?.length), [docOut]);
   const [name, setName] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string; seq: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -134,7 +136,7 @@ export default function ExportPanel({
       const { blob, ms } = await buildExport(docOut, {
         format,
         fileName: fileBase,
-        options: { name: fileBase, layers, textAsLabels, tableAsHtml },
+        options: { name: fileBase, layers, textAsLabels, tableAsHtml, attributes },
         dxfCrs,
       });
       download(blob, `${fileBase}.${format}`);
@@ -234,6 +236,12 @@ export default function ExportPanel({
             <input type="checkbox" className="ui-check" checked={tableAsHtml} onChange={(e) => setTableAsHtml(e.target.checked)} />
             Kèm bảng dạng HTML trong mô tả
           </label>
+          {hasAttributes && (
+            <label className="flex cursor-pointer items-center gap-2.5">
+              <input type="checkbox" className="ui-check" checked={attributes} onChange={(e) => setAttributes(e.target.checked)} />
+              Kèm tên và thuộc tính của đối tượng
+            </label>
+          )}
         </div>
       )}
 

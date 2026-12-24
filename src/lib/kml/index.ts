@@ -17,6 +17,7 @@
 import JSZip from 'jszip';
 import { robustBBox } from '@/lib/cad/normalize/bbox';
 import type { CadDocument, CadEntity, CadLayer, Vec2 } from '@/lib/cad/types';
+import { placemarkAttributes } from './attributes';
 import { WGS84_PROJ4 } from '@/lib/geo/crs';
 import { kmlColorToHex } from '@/lib/export/color';
 import { child, childText, decodeEntities, parseXml, type XmlNode } from './xml';
@@ -230,7 +231,9 @@ class Importer {
       this.layerIndex.add(layer);
       this.layers.push({ name: layer, color: e.color, visible: true });
     }
-    this.entities.push(e);
+    // The name of a label is its text already.
+    const attrs = e.kind === 'text' ? this.attrs?.filter(([k]) => k !== 'Tên') : this.attrs;
+    this.entities.push(attrs?.length ? { ...e, attrs } : e);
   }
 
   private walk(node: XmlNode, folder: string | null, fallback: string | null): void {
@@ -261,10 +264,14 @@ class Importer {
     }
   }
 
+  /** Of the placemark being read: every shape of it carries them. */
+  private attrs: [string, string][] | undefined;
+
   private placemark(pm: XmlNode, layer: string): void {
     const name = childText(pm, 'name').normalize('NFC');
     if (name === TABLE_HTML_NAME && /<table/i.test(childText(pm, 'description'))) return; // our own HTML table
     const style = this.styles.forPlacemark(pm);
+    this.attrs = placemarkAttributes(pm, name);
     for (const g of pm.children) this.geometry(g, layer, name, style, pm);
   }
 

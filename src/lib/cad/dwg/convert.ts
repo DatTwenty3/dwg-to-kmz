@@ -90,6 +90,8 @@ export function codepageName(header: string | undefined, enumValue: number | und
   return CODEPAGE_NAMES[enumValue];
 }
 
+const escapeUnicode = (ch: string) => [...Array(ch.length).keys()].map((i) => `\\U+${ch.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')}`).join('');
+
 /**
  * libredwg-web decodes pre-R2007 8-bit strings with TextDecoder(windows-125x). Build the inverse
  * map so the original bytes can be handed to the text module (TCVN3/VNI detection needs bytes).
@@ -110,8 +112,9 @@ export function makeByteStringEncoder(encoding: string): ((s: string) => string)
     let out = '';
     for (const ch of s) {
       const b = inv.get(ch);
-      if (b === undefined) return s; // not representable: keep the decoded string
-      out += String.fromCharCode(b);
+      // Not in the codepage ("PHÒNG", "Bãi": cp1258 has no Ò, no ã of its own): the file held it as \\U+XXXX, and so does the
+      // string handed on — as a plain byte it would be read back as another letter.
+      out += b === undefined ? escapeUnicode(ch) : String.fromCharCode(b);
     }
     return out;
   };
@@ -515,6 +518,54 @@ class DwgConverter {
           rows: 1,
           colSpacing: 0,
           rowSpacing: 0,
+        });
+        return;
+      }
+      case 'MULTILEADER': {
+        const m = e as AnyEnt & {
+          hasMText?: boolean;
+          textContent?: string;
+          textHeight?: number;
+          textAnchor?: P2;
+          textDirection?: P2;
+          textRotation?: number;
+          textAttachmentPoint?: number;
+          leaderSections?: { lastLeaderLinePoint?: P2; lastLeaderLinePointSet?: boolean; doglegVector?: P2; doglegLength?: number; leaderLines?: { vertices?: P2[] }[] }[];
+        };
+        // Only a leader with a text; one that ends in a block stays unread (told in the warnings).
+        if (!m.hasMText || !m.textContent || !m.textAnchor) {
+          out.push({ ...common, type: 'unsupported', name: 'MULTILEADER' });
+          return;
+        }
+        const heads: Vec2[] = [];
+        for (const s of m.leaderSections ?? [])
+          for (const l of s.leaderLines ?? []) {
+            const pts = (l.vertices ?? []).map(v2);
+            if (!pts.length) continue;
+            heads.push(pts[0]);
+            if (s.lastLeaderLinePointSet !== false && s.lastLeaderLinePoint) {
+              const end = v2(s.lastLeaderLinePoint);
+              pts.push(end);
+              const dog = s.doglegVector ? v2(s.doglegVector) : ([0, 0] as Vec2);
+              const len = num(s.doglegLength);
+              if (len > 0 && Math.hypot(dog[0], dog[1]) > 0) pts.push([end[0] + dog[0] * len, end[1] + dog[1] * len]);
+            }
+            if (pts.length > 1) out.push({ ...common, type: 'polyline', vertices: pts.map(([x, y]) => ({ x, y, bulge: 0 })), closed: false, leader: true });
+          }
+        const dir = m.textDirection ? v2(m.textDirection) : ([0, 0] as Vec2);
+        const attach = num(m.textAttachmentPoint, 1);
+        out.push({
+          ...common,
+          type: 'text',
+          raw: this.encodeRaw(m.textContent),
+          style: 'Standard',
+          isMText: true,
+          position: v2(m.textAnchor),
+          height: num(m.textHeight, 1),
+          rotation: Math.hypot(dir[0], dir[1]) > 1e-12 ? Math.atan2(dir[1], dir[0]) : num(m.textRotation),
+          hAlign: attach === 2 ? 'center' : attach === 3 ? 'right' : 'left',
+          vAlign: 'top',
+          ...(heads.length ? { anchors: heads } : {}),
         });
         return;
       }

@@ -234,6 +234,29 @@ export function suggestCrs(doc: CadDocument, provinceId?: string): CrsCandidate[
   return out.slice(0, 40);
 }
 
+/**
+ * True when a central meridian of the province puts the drawing inside it (inside the former province that uses that
+ * meridian, when there is one): what a place name read in the drawing has to pass. `anyMeridian`: any usual meridian
+ * will do, for a title block that names the province outright (drawings do use a neighbour's meridian).
+ */
+export function fitsProvince(doc: CadDocument, provinceId: string, anyMeridian = false): boolean {
+  const p = getProvince(provinceId);
+  const c = drawingCenter(doc);
+  if (!p || !c) return false;
+  if (doc.crs) return boxContains(p.bbox, c[0], c[1]);
+  const units = p.formerUnits?.length ? p.formerUnits : [{ lon0: p.lon0, bbox: p.bbox }];
+  const tries: { lon0: number; box: LngLatBox }[] = units.map((u) => ({ lon0: u.lon0, box: u.bbox }));
+  if (anyMeridian) for (const lon0 of [...(p.lon0Candidates ?? []), ...CANDIDATE_LON0]) tries.push({ lon0, box: p.bbox });
+  const scales = [...new Set([unitScaleFor(doc.units) ?? 1, 1, 0.001])];
+  for (const unitScale of scales)
+    for (const swapXY of [false, true])
+      for (const t of tries) {
+        const at = createPointTransformer({ proj4: buildVn2000(t.lon0, 3), swapXY, unitScale })(c[0], c[1]);
+        if (at && boxContains(t.box, at[0], at[1])) return true;
+      }
+  return Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 90 && boxContains(p.bbox, c[0], c[1]);
+}
+
 function capitalise(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

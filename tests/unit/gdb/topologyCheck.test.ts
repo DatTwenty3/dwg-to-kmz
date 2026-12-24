@@ -91,11 +91,21 @@ describe.skipIf(!existsSync(FIXTURE_HOSOGIS))('the check of an uploaded HoSoGIS 
     let added = 0;
     report.gdbs.forEach((g, i) => {
       const classes = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses];
-      const topo = classes.flatMap((c) => c.issues.filter((x) => /^(Topology:|Đất chưa phủ kín)/.test(x.text) && x.level === 'warn').map(() => c));
+      const topo = classes.flatMap((c) => c.issues.filter((x) => x.code === 'topology' && x.level === 'warn').map(() => c));
       expect(g.counts.warnings - before[i]).toBe(topo.length);
       for (const c of topo) expect(['warn', 'error']).toContain(c.status);
       added += topo.length;
     });
+    // every counted finding can be walked to: an OBJECTID of the class, or a point in Việt Nam
+    for (const g of report.gdbs)
+      for (const c of [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses])
+        for (const x of c.issues.filter((i) => /^(Topology: \d|Cần xem tay)/.test(i.text) && !/quá lớn/.test(i.text))) {
+          expect(x.places?.length, `${c.name}: ${x.text}`).toBeGreaterThan(0);
+          for (const p of x.places!) {
+            expect(p.ids.length || p.at).toBeTruthy();
+            if (p.at) expect(p.at[0] > 102 && p.at[0] < 110 && p.at[1] > 8 && p.at[1] < 24).toBe(true);
+          }
+        }
     // the drawings of a real dossier are not clean (the fix is the normalisation's)
     const total = found.reduce((t, r) => t + r.found.filter((a) => a.overlaps || a.gaps || a.outside || a.duplicateLines || a.shortEnds).length, 0);
     expect(added).toBeGreaterThan(0);

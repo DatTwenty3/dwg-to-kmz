@@ -49,6 +49,8 @@ export interface PolylineEntity extends EntityBase {
   lineType?: string;
   /** Scale of its pattern (LTSCALE × the object's own scale). */
   lineScale?: number;
+  /** The arrow of a leader (MULTILEADER): drawn, never an object of the plan. */
+  leader?: boolean;
 }
 
 /** One element of a line type pattern, at scale 1 (drawing units). */
@@ -122,6 +124,8 @@ export interface TextEntity extends EntityBase {
    * (scaled like `height`). Missing for TEXT and for MTEXT whose file does not give it — the size is then estimated from `height`.
    */
   box?: { w: number; h: number };
+  /** Text of a leader (MULTILEADER): the arrow heads, i.e. what the text is about — it stands elsewhere, on another parcel. */
+  anchors?: Vec2[];
 }
 
 export interface TableCell {

@@ -293,7 +293,11 @@ export default function MapPanel({
       </div>
 
       <footer className="px-5 py-2.5 text-[10.5px] leading-snug text-zinc-400">
-        <span className="font-medium text-zinc-500">LEDAT</span> · Ảnh nền © Google / © Esri · GPL-3.0 · Xử lý ngay trên trình duyệt
+        <span className="font-medium text-zinc-500">LEDAT</span> · Ảnh nền © Google / © Esri ·{' '}
+        <Link href="/giay-phep" target="_blank" className="hover:text-zinc-700">
+          GPL-3.0, mã nguồn
+        </Link>{' '}
+        · Xử lý ngay trên trình duyệt
       </footer>
     </aside>
   );

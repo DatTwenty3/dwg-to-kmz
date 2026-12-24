@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconArrowRight, IconX } from './icons';
+import { useDialog } from './useDialog';
 
 export interface Choice {
   key: string;
@@ -31,6 +32,7 @@ export default function ChoiceDialog({
 }) {
   const [closing, setClosing] = useState(false);
   const firstRef = useRef<HTMLButtonElement>(null);
+  const box = useDialog(true, null); // (Esc below: it leaves with the fade-out)
 
   // Leave with the fade-out, then run the chosen action.
   const leave = (then: () => void) => {
@@ -69,6 +71,7 @@ export default function ChoiceDialog({
 
   return createPortal(
     <div
+      ref={box}
       className={`fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/30 p-4 backdrop-blur-[2px] transition-opacity duration-150 ${
         closing ? 'opacity-0' : 'ui-fade-up'
       }`}

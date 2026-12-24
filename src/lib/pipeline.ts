@@ -15,13 +15,30 @@ type Pending = {
 export const MAIN_DOC = 'main';
 
 export class CadPipeline {
-  private worker: Worker;
+  private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, Pending>();
 
-  constructor() {
-    this.worker = new Worker(new URL('../workers/cad.worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+  /** A worker the browser stopped (no memory left, its code could not be loaded) is replaced on the next request. */
+  private start(): Worker {
+    const worker = new Worker(new URL('../workers/cad.worker.ts', import.meta.url), { type: 'module' });
+    let answered = false;
+    const dead = () => {
+      worker.terminate();
+      if (this.worker !== worker) return;
+      this.worker = null;
+      const err = new Error(
+        answered
+          ? 'Trình duyệt dừng việc đọc file (thiếu bộ nhớ?). Hãy đóng bớt tab rồi mở lại file.'
+          : 'Không chạy được phần đọc file. Trang có thể đã có bản mới — hãy tải lại trang.',
+      );
+      for (const p of this.pending.values()) p.reject(err);
+      this.pending.clear();
+    };
+    worker.onerror = dead;
+    worker.onmessageerror = dead;
+    worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      answered = true;
       const msg = ev.data;
       const p = this.pending.get(msg.id);
       if (!p) return;
@@ -34,13 +51,14 @@ export class CadPipeline {
       else if (msg.type === 'released') p.resolve(null);
       else p.resolve(msg.doc);
     };
+    return worker;
   }
 
   private request(req: RequestBody, onProgress?: Pending['onProgress'], transfer: Transferable[] = []): Promise<CadDocument | null> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, onProgress });
-      this.worker.postMessage({ ...req, id } as WorkerRequest, transfer);
+      (this.worker ??= this.start()).postMessage({ ...req, id } as WorkerRequest, transfer);
     });
   }
 
@@ -61,7 +79,8 @@ export class CadPipeline {
   }
 
   dispose() {
-    this.worker.terminate();
+    this.worker?.terminate();
+    this.worker = null;
     for (const p of this.pending.values()) p.reject(new Error('Pipeline disposed'));
     this.pending.clear();
   }

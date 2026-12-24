@@ -42,6 +42,8 @@ export interface GdbClass {
   rows: () => Generator<Record<string, GdbValue>>;
   /** Rows with their shape blob (for drawing the class on the map). */
   features?: () => Generator<{ row: Record<string, GdbValue>; shape: Uint8Array | null }>;
+  /** Rows that could not be read, known once rows() / features() have been gone through. */
+  badRows?: ReadonlySet<number>;
   /** Set when the class table itself could not be read (fields/rows unavailable). */
   error?: string;
   /** With `error`: the features its header says it holds (unknown when the header is not readable either). */
@@ -183,6 +185,7 @@ export async function readCatalog(src: GdbSource): Promise<GdbCatalog> {
           cls.rowCount = t.rowCount;
           cls.rows = () => t.rows();
           cls.features = () => t.features();
+          cls.badRows = t.badRows;
         }
       } catch (e) {
         cls.error = e instanceof Error ? e.message : String(e);

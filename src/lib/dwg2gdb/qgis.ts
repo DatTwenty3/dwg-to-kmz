@@ -30,10 +30,25 @@ export function projectNameFromTexts(texts: string[]): string | null {
 
 /** The unit a plan is about, from its title: "QUY HOẠCH CHUNG XÃ LONG HIỆP, TỈNH VĨNH LONG…" → "XÃ LONG HIỆP". */
 export function planUnitFromTitle(title: string | null | undefined): string | null {
-  const m = /QUY HOẠCH (?:CHUNG|PHÂN KHU|CHI TIẾT)(?: XÂY DỰNG)? ((?:XÃ|PHƯỜNG|THỊ TRẤN) [^,]+?)(?:,| TỈNH | THÀNH PHỐ | ĐẾN NĂM|$)/.exec(
+  // "…KHU DÂN CƯ TRUNG TÂM PHƯỜNG NINH KIỀU TỶ LỆ 1/5000": the unit can come after the name of the area, and what
+  // follows it (province, scale, period) is no part of its name.
+  const m = /QUY HOẠCH (?:CHUNG|PHÂN KHU|CHI TIẾT)(?: [^,;]{0,80}?)? ((?:XÃ|PHƯỜNG|THỊ TRẤN|ĐẶC KHU) [^,;()–-]+?)(?=\s*[,;()–-]| (?:TỈNH|THÀNH PHỐ|TP\.?|HUYỆN|QUẬN|THỊ XÃ|ĐẾN NĂM|GIAI ĐOẠN|THỜI KỲ|T[ỶỈ] LỆ|NĂM \d{4})(?: |$)| 1\/|$)/.exec(
     (title ?? '').replace(/\s+/g, ' ').trim().normalize('NFC').toLocaleUpperCase('vi'),
   );
   return m ? m[1].trim() : null;
+}
+
+/** Words offices put before the name of a plan: "CÔNG TRÌNH: ĐỒ ÁN ĐIỀU CHỈNH CỤC BỘ QUY HOẠCH CHUNG XÃ …". */
+const PLAN_TITLE =
+  /^(?:(?:(?:TÊN )?(?:ĐỒ ÁN|CÔNG TRÌNH|DỰ ÁN)|HỒ SƠ|NHIỆM VỤ|LẬP|ĐIỀU CHỈNH(?: (?:CỤC BỘ|TỔNG THỂ|MỞ RỘNG))?)\s*[:\-–.]?\s*(?:VÀ )?)*QUY HOẠCH (?:CHUNG|PHÂN KHU|CHI TIẾT)(?: |$)/;
+
+/** The line that names the plan among the texts of the drawings: the first one that also names its unit, else the first. */
+export function findPlanTitle(texts: readonly string[]): string | null {
+  const lines = texts
+    .flatMap((t) => [t, ...t.split('\n')])
+    .map((t) => t.replace(/\s+/g, ' ').trim())
+    .filter((t) => t.length < 200 && PLAN_TITLE.test(t.normalize('NFC').toLocaleUpperCase('vi')));
+  return lines.find((t) => planUnitFromTitle(t)) ?? lines[0] ?? null;
 }
 
 /** A safe file name: letters, digits, _ and -. */

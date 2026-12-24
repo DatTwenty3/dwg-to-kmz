@@ -2,7 +2,8 @@
 // The home page "/": the brand, large — the mark draws its outline and fills, then LEDAT-GIS and GEOSPATIAL
 // SOLUTIONS appear in turn — and below it one drop zone for every tool (the dropped files go to the tool that reads them). No top bar anywhere: every tool page has the logo
 // in its top-left corner, which leads back here.
-import { useEffect } from 'react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import Backdrop from './Backdrop';
 import { BRAND_NAVY, LOGO_PATH, LOGO_VIEWBOX } from './brand';
 import { wordmarkLetter } from './shimmerLetter';
@@ -10,8 +11,14 @@ import Tagline from './Tagline';
 import HomeDrop from './HomeDrop';
 
 const BRAND = 'LEDAT-GIS';
+/** The logo draws itself once per visit: coming back from a tool, the drop box is there at once. */
+let introPlayed = false;
 
 export default function BrandHome() {
+  const [skipIntro] = useState(() => introPlayed);
+  useEffect(() => {
+    introPlayed = true;
+  }, []);
   // Old shared links pointed at "/" (?t=…#m=…, ?sample=…): they belong to the map tool now.
   useEffect(() => {
     const { search, hash } = window.location;
@@ -19,7 +26,7 @@ export default function BrandHome() {
   }, []);
 
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-hidden bg-white">
+    <div className={`relative flex min-h-dvh flex-col overflow-hidden bg-white ${skipIntro ? 'ui-intro-skip' : ''}`}>
       <Backdrop />
       <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
         {/* Brand lockup: mark on the left (draws, then fills), wordmark + tagline on the right. */}
@@ -42,7 +49,10 @@ export default function BrandHome() {
         <HomeDrop />
       </main>
       <footer className="ui-intro-card relative z-10 px-6 py-5 text-center text-[11px] text-zinc-400" style={{ animationDelay: '2.6s' }}>
-        © LEDAT
+        © LEDAT ·{' '}
+        <Link href="/giay-phep" className="hover:text-zinc-700">
+          Giấy phép · Mã nguồn
+        </Link>
       </footer>
     </div>
   );

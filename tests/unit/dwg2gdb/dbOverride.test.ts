@@ -36,7 +36,7 @@ describe('a drawing written to the other geodatabase', () => {
   const road: CadEntity = { kind: 'polyline', layer: 'DUONG_NHUA', color: '#ffffff', points: [[0, 0], [100, 0]], closed: false };
   const doc: CadDocument = { units: 'm', crs: null, layers: [], entities: [road], bbox: [[0, 0], [100, 0]], warnings: [] };
   const flags = new Uint8Array([1]);
-  const rows = analysisRows([{ id: 'a', name: 'QH_07 giao thong.dwg', doc } as never], { drawings: [{ id: 'a', role: 'qh-gt' }] as never, inside: new Map([['a', flags]]), section: null });
+  const rows = analysisRows([{ id: 'a', name: 'QH_07 giao thong.dwg', doc } as never], { drawings: [{ id: 'a', role: 'qh-gt' }] as never, inside: new Map([['a', flags]]), section: null, boundary: null });
   const lookup = templateLookup(null);
 
   it('resolveRow with a db retargets the suggestion; without it nothing changes', () => {
@@ -51,8 +51,10 @@ describe('a drawing written to the other geodatabase', () => {
     const drawings = [{ id: 'a', role: 'qh-gt', dbOverride: 'HienTrang' }] as never;
     const m = initialMapping({ drawings, rows }, null);
     expect(m.get(rows[0].key)?.target).toMatch(/^HienTrang\//);
-    expect(templateDecisions(drawings, rows, m)).toEqual([]);
-    expect(templateDecisions([{ id: 'a', role: 'qh-gt' }] as never, rows, resolveAll(rows)).length).toBe(1);
+    const chosen = new Map([...m].map(([k, v]) => [k, { ...v, source: 'manual' as const }]));
+    expect(templateDecisions(drawings, rows, chosen)).toEqual([]);
+    expect(templateDecisions([{ id: 'a', role: 'qh-gt' }] as never, rows, chosen).length).toBe(1);
+    // A guess of the built-in rules is not learnt either.
+    expect(templateDecisions([{ id: 'a', role: 'qh-gt' }] as never, rows, m)).toEqual([]);
   });
-  const resolveAll = (rs: typeof rows) => new Map(rs.map((r) => [r.key, resolveRow(r, 'qh-gt', lookup, rs)]));
 });

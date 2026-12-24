@@ -2,7 +2,7 @@
 // ByLayer/ByBlock colours, decode text through '@/lib/text', compute a robust bbox.
 import type { CadDocument, CadEntity, CadLayer, HAlign, HatchDef, LineTypeDef, TableCell, TextEntity, VAlign, Vec2 } from '../types';
 import { ACI_BYBLOCK, ACI_BYLAYER, DEFAULT_COLOR, aciToHex, rgbToHex } from './aci';
-import { robustBBox } from './bbox';
+import { hasBrokenCoordinates, mainExtent } from './bbox';
 import { loopToRings, nestRings } from './hatch';
 import {
   IDENTITY,
@@ -44,7 +44,7 @@ interface PBase {
 /** Prototype entity in container-local coordinates; colour/layer resolution deferred. */
 type PEntity = PBase &
   (
-    | { kind: 'polyline'; points: Vec2[]; closed: boolean; width?: number }
+    | { kind: 'polyline'; points: Vec2[]; closed: boolean; leader?: boolean; width?: number }
     | { kind: 'polygon'; rings: Vec2[][]; fillOpacity: number; pattern?: string; hatch?: HatchDef }
     | {
         kind: 'text';
@@ -58,6 +58,7 @@ type PEntity = PBase &
         hAlign: HAlign;
         vAlign: VAlign;
         box?: { w: number; h: number };
+        anchors?: Vec2[];
       }
     | {
         kind: 'table';
@@ -162,7 +163,7 @@ function transformProto(p: PEntity, m: Mat2D, insLayer?: string, insColor?: Colo
       }
       const ku = Math.hypot(u[0], u[1]);
       const box = p.box ? { w: p.box.w * ku, h: p.box.h * Math.hypot(v[0], v[1]) } : undefined;
-      return { ...p, layer, color, position: apply(m, p.position), height, rotation, hAlign, vAlign, ...(box ? { box } : {}) };
+      return { ...p, layer, color, position: apply(m, p.position), height, rotation, hAlign, vAlign, ...(box ? { box } : {}), ...(p.anchors ? { anchors: applyAll(m, p.anchors) } : {}) };
     }
     case 'table': {
       const u = applyLinear(m, [Math.cos(p.rotation), Math.sin(p.rotation)]);
@@ -235,7 +236,7 @@ class Builder {
           return;
         }
         const pts = expandBulges(e.vertices, e.closed);
-        emit({ ...base, kind: 'polyline', points: pts, closed: e.closed, width: e.width || undefined });
+        emit({ ...base, kind: 'polyline', points: pts, closed: e.closed, width: e.width || undefined, ...(e.leader ? { leader: true } : {}) });
         return;
       }
       case 'circle':
@@ -358,6 +359,7 @@ function textProto(e: SrcText, base: PBase): PEntity {
     hAlign: e.hAlign,
     vAlign: e.vAlign,
     ...(e.box ? { box: e.box } : {}),
+    ...(e.anchors ? { anchors: e.anchors } : {}),
   };
 }
 
@@ -458,6 +460,7 @@ export function buildDocument(src: SrcDocument, opts: BuildOptions = {}): CadDoc
             closed: p.closed,
             ...(p.width ? { width: p.width } : {}),
             ...(p.lineType ? { lineType: p.lineType, lineScale: p.lineScale } : {}),
+            ...(p.leader ? { leader: true } : {}),
           });
           break;
         case 'polygon':
@@ -481,6 +484,7 @@ export function buildDocument(src: SrcDocument, opts: BuildOptions = {}): CadDoc
             hAlign: p.hAlign,
             vAlign: p.vAlign,
             ...(p.box ? { box: p.box } : {}),
+            ...(p.anchors ? { anchors: p.anchors } : {}),
           };
           entities.push(t);
           pending.push({ raw: p.raw, style: p.style, isMText: p.isMText, apply: (s) => (t.text = s) });
@@ -516,7 +520,16 @@ export function buildDocument(src: SrcDocument, opts: BuildOptions = {}): CadDoc
   decodeAll(pending, src.styles, src.codepage, decoder, warnings, src.legacyBytes === true);
 
   // Drop texts that decode to nothing visible.
-  const finalEntities = entities.filter((e) => e.kind !== 'text' || e.text.trim() !== '');
+  let broken = 0;
+  const finalEntities = entities.filter((e) => {
+    if (e.kind === 'text' && e.text.trim() === '') return false;
+    if (!hasBrokenCoordinates(e)) return true;
+    broken++;
+    return false;
+  });
+  if (broken) warnings.push(`Bỏ ${broken} đối tượng có tọa độ hỏng trong file.`);
+  const extent = mainExtent(finalEntities);
+  if (extent.far) warnings.push(`${extent.far} đối tượng nằm xa bản vẽ (nét nháp hoặc bản sao cũ) — không tính vào khung nhìn và vị trí.`);
 
   // Warnings
   warnings.push(...builder.warnings);
@@ -550,7 +563,7 @@ export function buildDocument(src: SrcDocument, opts: BuildOptions = {}): CadDoc
     crs: null,
     layers,
     entities: finalEntities,
-    bbox: robustBBox(finalEntities),
+    bbox: extent.bbox,
     warnings,
     ...(src.xrefs?.length ? { xrefs: src.xrefs } : {}),
     ...usedLineTypes(src, finalEntities),

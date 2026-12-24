@@ -5,12 +5,16 @@
 import { useEffect, useRef, useState } from 'react';
 import BrandLoader from './BrandLoader';
 import type { SubmissionReport } from '@/lib/gdb/check';
+import { noteLevel } from '@/lib/gdb/noteLevel';
 import { unreadableText } from '@/lib/gdb/unreadable';
 import { parseMaHoSo, parseMaThongTin } from '@/lib/gdb/tt16';
 import type { NormalizeRequest, NormalizeResponse } from '@/workers/gdbNormalize.worker';
 import { IconAlert, IconCheckCircle, IconDownload, IconSpinner, IconX, IconXCircle } from './icons';
 import type { TwinConflict } from '@/lib/gdb/topologyCheck';
 import { placeFromReport } from '@/lib/gdb/planPlace';
+import ChangeTable from './ChangeTable';
+import { useDialog } from './useDialog';
+import NoteList from './NoteList';
 import PlanningCodeFields, { PlaceField, startDownload, usePlanningCodes, usePlanPlace } from './PlanningCodes';
 
 type Picked = { path: string; file: File };
@@ -62,12 +66,14 @@ export default function GdbNormalizeDialog({
   const unreadable = rep.gdbs.flatMap((g) =>
     [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].flatMap((c) => (c.unreadable ? [{ db: g.fileName, cls: c.actualName ?? c.name, ...c.unreadable }] : [])),
   );
+  const leftOver = result ? result.notes.filter((n) => noteLevel(n) === 'bad').length : 0;
   const [leaveOut, setLeaveOut] = useState(false);
   /** The user's choice between two land uses (twinKey → phanLoai); the fixed rule's where there is none. */
   const [keep, setKeep] = useState<Record<string, string>>({});
 
   const pHoSo = parseMaHoSo(maHoSo);
   const running = !!progress && !result && !error;
+  const box = useDialog(true, running ? null : onClose);
 
   const start = () => {
     if (!pHoSo || !codes.valid) return;
@@ -88,7 +94,12 @@ export default function GdbNormalizeDialog({
         startDownload(url, m.fileName);
       }
     };
-    w.onerror = () => setError('Trình duyệt dừng việc chuẩn hóa (thiếu bộ nhớ?). Hãy thử lại với ít geodatabase hơn.');
+    w.onerror = () => {
+      // A stopped worker never answers again: the next run starts a new one.
+      w.terminate();
+      workerRef.current = null;
+      setError('Trình duyệt dừng việc chuẩn hóa (thiếu bộ nhớ?). Hãy đóng bớt tab rồi chạy lại.');
+    };
     w.postMessage({
       files,
       options: { maHoSoQH: maHoSo.trim(), maThongTinQH: maTT.trim(), diaDiem: place.value.trim(), createMissingDatabases: missing.length > 0 && createMissing },
@@ -103,14 +114,14 @@ export default function GdbNormalizeDialog({
   const afterWarns = after ? after.gdbs.reduce((t, g) => t + g.counts.warnings, 0) : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/30 p-4 backdrop-blur-[2px]" role="dialog" aria-modal aria-label="Chuẩn hóa TT16">
+    <div ref={box} className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/30 p-4 backdrop-blur-[2px]" role="dialog" aria-modal aria-label="Chuẩn hóa TT16">
       <div className="ui-floating ui-pop-in flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden">
         <div className="flex items-start gap-3 border-b border-zinc-100 px-5 py-4">
           <div className="flex-1">
             <h2 className="text-[16px] font-semibold text-zinc-900">Chuẩn hóa theo Thông tư 16</h2>
             <p className="mt-1 text-[12.5px] leading-relaxed text-zinc-500">
-              Sửa {rep.gdbs.map((g) => g.fileName).join(', ')} cho đúng Thông tư 16/2025/TT-BXD và tải về <b className="font-medium text-zinc-700">HoSoGIS.zip</b>. Các nét,
-              vùng, điểm giữ nguyên; file gốc không bị thay đổi.
+              Sửa {rep.gdbs.map((g) => g.fileName).join(', ')} cho đúng Thông tư 16/2025/TT-BXD và tải về <b className="font-medium text-zinc-700">HoSoGIS.zip</b>. Topology
+              được sửa: cắt theo ranh, bỏ hình trùng, khoét chỗ chồng, nối đầu đường — số đối tượng có thể giảm. File gốc không bị thay đổi.
             </p>
           </div>
           {!running && (
@@ -125,18 +136,17 @@ export default function GdbNormalizeDialog({
             <div className="space-y-4">
               {unreadable.length > 0 && (
                 <div className="rounded-lg bg-red-50 px-3 py-2.5 text-[12.5px] text-red-800">
-                  <p className="font-medium">{unreadable.length} lớp không đọc được, sẽ không có trong bản chuẩn hóa:</p>
+                  <p className="font-medium">{unreadable.length} lớp không đọc được trọn vẹn, phần dưới đây sẽ không có trong bản chuẩn hóa:</p>
                   <ul className="ui-scroll mt-1 max-h-32 space-y-0.5 overflow-y-auto">
                     {unreadable.map((u) => (
                       <li key={`${u.db}/${u.cls}`}>
-                        {u.db} / {u.cls}
-                        {u.rows !== null && ` (${u.rows.toLocaleString('vi-VN')} đối tượng)`}: {u.reason}
+                        {unreadableText(u)}
                       </li>
                     ))}
                   </ul>
                   <label className="mt-2 flex items-start gap-2 text-zinc-800">
                     <input type="checkbox" className="ui-check mt-0.5" checked={leaveOut} onChange={(e) => setLeaveOut(e.target.checked)} disabled={running} />
-                    Bỏ các lớp này và vẫn chuẩn hóa phần còn lại
+                    Bỏ phần này và vẫn chuẩn hóa phần còn lại
                   </label>
                 </div>
               )}
@@ -198,12 +208,14 @@ export default function GdbNormalizeDialog({
 
           {result && after && (
             <div className="space-y-3">
-              <div className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium ${afterErrors || result.unreadable.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
-                {afterErrors || result.unreadable.length ? <IconAlert width={16} height={16} /> : <IconCheckCircle width={16} height={16} />}
+              <div className={`flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium ${afterErrors || leftOver || result.unreadable.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
+                {afterErrors || leftOver || result.unreadable.length ? <IconAlert width={16} height={16} /> : <IconCheckCircle width={16} height={16} />}
                 {result.unreadable.length > 0
-                  ? `Đã chuẩn hóa — thiếu ${result.unreadable.length} lớp không đọc được${afterErrors ? `, còn ${afterErrors} lỗi cần xử lý` : ''}`
+                  ? `Đã chuẩn hóa — ${result.unreadable.length} lớp thiếu dữ liệu không đọc được${afterErrors ? `, còn ${afterErrors} lỗi cần xử lý` : ''}`
                   : afterErrors
                   ? `Đã chuẩn hóa — còn ${afterErrors} lỗi cần xử lý thủ công`
+                  : leftOver
+                  ? `Đã chuẩn hóa — còn ${leftOver} việc chưa xử lý được`
                   : `Đã chuẩn hóa — đạt Thông tư 16${afterWarns ? ` (${afterWarns} mục cần xem lại)` : ''}`}
               </div>
               {result.unreadable.length > 0 && (
@@ -235,14 +247,8 @@ export default function GdbNormalizeDialog({
               <p className="text-[12.5px] text-zinc-500">
                 {result.outputs.map((o) => `${o}.gdb`).join(', ')} · {(result.zip.size / 1048576).toFixed(1)} MB · {(result.ms / 1000).toFixed(1)} s
               </p>
-              <ul className="space-y-1 text-[12.5px] text-zinc-700">
-                {result.notes.map((n, k) => (
-                  <li key={k} className="flex gap-2">
-                    <IconCheckCircle width={13} height={13} className="mt-0.5 shrink-0 text-emerald-600" />
-                    {n}
-                  </li>
-                ))}
-              </ul>
+              {result.changes && <ChangeTable c={result.changes} />}
+              <NoteList notes={result.notes} />
               {files.some((f) => /\.(aprx|ppkx|mxd|mpk)$/i.test(f.path)) && (
                 <p className="text-[12px] text-zinc-400">
                   File .aprx / .ppkx / .mxd / .mpk được giữ nguyên bản gốc: mở lại trong ArcGIS và kiểm tra nguồn dữ liệu, ký hiệu theo các .gdb mới.

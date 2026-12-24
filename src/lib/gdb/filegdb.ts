@@ -75,6 +75,8 @@ export interface GdbTable {
   rows(limit?: number): Generator<Record<string, GdbValue>>;
   /** Rows with the raw shape blob of the geometry field (null when empty). */
   features(): Generator<{ row: Record<string, GdbValue>; shape: Uint8Array | null }>;
+  /** Rows (by index) found broken so far: left out of rows() / features(). */
+  badRows: ReadonlySet<number>;
 }
 
 export class GdbFormatError extends Error {
@@ -326,6 +328,7 @@ function parseTable(tableBuf: ArrayBuffer | Uint8Array, tablxBuf: ArrayBuffer | 
   const fieldsAt = Number(tv.getBigUint64(32, true));
   const fields = readFields(new Cursor(tv, fieldsAt));
   const offsets = readOffsets(view(tablxBuf));
+  if (rowCount > 0 && fields.some((f) => f.type === 'raster')) throw new GdbFormatError('Bảng có trường raster chưa hỗ trợ');
   const nullableCount = fields.filter((f) => f.nullable && f.type !== 'objectid').length;
 
   /** Decodes row #i at `off`; the geometry blob is returned when `wantShape` (a view, not a copy). */
@@ -400,20 +403,35 @@ function parseTable(tableBuf: ArrayBuffer | Uint8Array, tablxBuf: ArrayBuffer | 
     return { row, shape };
   }
 
+  // One broken row (a file copied half way) must not take the other rows with it: left out and counted.
+  const badRows = new Set<number>();
+  function tryRow(i: number, wantShape: boolean) {
+    try {
+      return readRow(i, offsets[i], wantShape);
+    } catch {
+      badRows.add(i);
+      return null;
+    }
+  }
+
   function* rows(limit = Infinity): Generator<Record<string, GdbValue>> {
     let yielded = 0;
     for (let i = 0; i < offsets.length && yielded < limit; i++) {
-      if (!offsets[i]) continue;
+      const r = offsets[i] ? tryRow(i, false) : null;
+      if (!r) continue;
       yielded++;
-      yield readRow(i, offsets[i], false).row;
+      yield r.row;
     }
   }
 
   function* features(): Generator<{ row: Record<string, GdbValue>; shape: Uint8Array | null }> {
-    for (let i = 0; i < offsets.length; i++) if (offsets[i]) yield readRow(i, offsets[i], true);
+    for (let i = 0; i < offsets.length; i++) {
+      const r = offsets[i] ? tryRow(i, true) : null;
+      if (r) yield r;
+    }
   }
 
-  return { fields, rowCount, rows, features };
+  return { fields, rowCount, rows, features, badRows };
 }
 
 /** Physical file name of table #id: a00000001, a0000006f… */
@@ -464,6 +482,7 @@ export function rewriteTextField(
   const table = readTable(tableBuf, tablxBuf);
   const rowsById = new Map<number, Record<string, GdbValue>>();
   const allRows = [...table.rows()];
+  if (table.badRows.size) return null; // rewriting would lose them
   let id = 0;
   for (let i = 0; i < offsets.length; i++) if (offsets[i]) rowsById.set(i, allRows[id++]);
 

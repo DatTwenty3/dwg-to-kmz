@@ -2,6 +2,7 @@
 // "Bóc tách DWG → CSDL TT16" off the main thread: reads the drawings of a planning folder (DWG via libredwg-web,
 // DXF) with their xrefs, analyses them (src/lib/dwg2gdb), previews one drawing on the map, and exports HoSoGIS.zip:
 // features → GeoJSON → GDAL stage 1 → "Chuẩn hóa TT16" → check. Nothing leaves the browser.
+import { proposedMarkers } from '@/lib/dwg2gdb/markers';
 import { tt16Wkt } from '@/lib/gdb/tt16Schema';
 import { parseDwg, parseDxf } from '@/lib/cad';
 import { releaseLibreDwg } from '@/lib/cad/dwg';
@@ -31,6 +32,7 @@ import {
   cleanProjectName,
   planCadGpkg,
   planStage1,
+  findPlanTitle,
   planUnitFromTitle,
   projectNameFromTexts,
   provinceFromTexts,
@@ -82,6 +84,8 @@ export type DwgTt16Request =
       diaDiem: string;
       createMissing: boolean;
       sourceInGhiChu: boolean;
+      /** Propose the boundary markers of MocGioi.gdb (markers.ts). */
+      markers: boolean;
       provinceCode: string | null;
       /** Planning title for the QGIS project. */
       projectTitle: string | null;
@@ -102,6 +106,8 @@ export type DwgTt16Request =
       excluded: Record<string, number[]>;
     };
 
+/** What was being done when it failed: each has its own waiting sign on the page. */
+type During = 'load' | 'section' | 'preview' | 'output' | 'coverage' | 'export';
 export type DwgTt16Response =
   | { type: 'progress'; stage: string; done: number; total: number }
   | {
@@ -141,7 +147,7 @@ export type DwgTt16Response =
       classes: { target: string; count: number }[];
       ms: number;
     }
-  | { type: 'error'; during: 'load' | 'preview' | 'output' | 'export'; message: string };
+  | { type: 'error'; during: During; message: string };
 
 const post = (m: DwgTt16Response) => self.postMessage(m);
 
@@ -184,11 +190,7 @@ async function load(files: { path: string; file: File }[], run: number) {
   // Title-block files nobody references come after the maps: only used when the maps say nothing (hồ sơ Bình Phú).
   const mainTexts = [...parsed.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc)), ...folder.frameTexts];
   const province = provinceFromTexts(mainTexts);
-  const projectTitle =
-    mainTexts
-      .flatMap((t) => t.split('\n'))
-      .map((t) => t.replace(/\s+/g, ' ').trim())
-      .find((t) => /^QUY HOẠCH (CHUNG|PHÂN KHU|CHI TIẾT)/i.test(t) && t.length < 160) ?? null;
+  const projectTitle = findPlanTitle(mainTexts);
   if (at) guesses = guessesInProvince(locateVn2000(at[1], at[0]), province);
   post({
     type: 'loaded',
@@ -323,6 +325,15 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
     { boundary: analysis.boundary?.ring ?? null, sourceInGhiChu: req.sourceInGhiChu, planUnit: planUnitFromTitle(req.projectTitle), reassign: new Map(req.reassign) },
   );
   if (!built.classes.length) throw new Error('Chưa có layer nào được ghép vào lớp dữ liệu.');
+  if (req.markers) {
+    const moc = proposedMarkers(built.classes);
+    built.classes.push(...moc);
+    built.notes.push(
+      moc.length
+        ? `MocGioi: ${moc[0].features.length.toLocaleString('vi-VN')} mốc giới dự kiến tại chỗ ranh quy hoạch đổi hướng — nên xem lại trước khi nộp`
+        : 'MocGioi: không tạo mốc dự kiến (bản vẽ đã có mốc giới, hoặc chưa có ranh quy hoạch)',
+    );
+  }
 
   // Summary drawing: the same objects as drawn in CAD (hatch patterns, colours, widths) + the texts.
   let dxf: Extract<DwgTt16Response, { type: 'done' }>['dxf'] = null;
@@ -344,7 +355,7 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
   const Gdal = await gdal();
 
   // Stage 1: GeoJSON → <CSDL>.gdb with the classes that have data.
-  const s1 = planStage1(built.classes, tt16Wkt(req.lon0, req.zone), { planUnit: planUnitFromTitle(req.projectTitle), provinceCode: req.provinceCode, diaDiem: req.diaDiem });
+  const s1 = planStage1(built.classes, tt16Wkt(req.lon0, req.zone), { planUnit: planUnitFromTitle(req.projectTitle), provinceCode: req.provinceCode, diaDiem: req.diaDiem, title: req.projectTitle });
   const o1 = await openAll(
     Gdal,
     s1.inputs.map((i) => new File([i.json], i.fileName, { type: 'application/geo+json' })),
@@ -474,7 +485,7 @@ async function exportHoSoGis(req: Extract<DwgTt16Request, { type: 'export' }>) {
 
 self.onmessage = (ev: MessageEvent<DwgTt16Request>) => {
   const m = ev.data;
-  const fail = (during: 'load' | 'preview' | 'output' | 'export') => (e: unknown) =>
+  const fail = (during: During) => (e: unknown) =>
     post({ type: 'error', during, message: e instanceof Error ? e.message : String(e) });
   if (m.type === 'load') load(m.files, m.run).catch(fail('load'));
   else if (m.type === 'preview') {
@@ -487,7 +498,7 @@ self.onmessage = (ev: MessageEvent<DwgTt16Request>) => {
     try {
       changeSection(m.section);
     } catch (e) {
-      fail('preview')(e);
+      fail('section')(e);
     }
   } else if (m.type === 'output') {
     try {
@@ -499,7 +510,7 @@ self.onmessage = (ev: MessageEvent<DwgTt16Request>) => {
     try {
       coverage(m);
     } catch (e) {
-      fail('output')(e);
+      fail('coverage')(e);
     }
   } else exportHoSoGis(m).catch(fail('export'));
 };

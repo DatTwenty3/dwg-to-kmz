@@ -5,6 +5,7 @@
 // Đọc hoàn toàn trên trình duyệt (worker), không tải lên máy chủ.
 import BrandLoader from './BrandLoader';
 import HomeLogo from './HomeLogo';
+import { useDialog } from './useDialog';
 import ToolStart from './ToolStart';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CadDocument } from '@/lib/cad/types';
@@ -45,7 +46,9 @@ import {
 } from './icons';
 import { pickedFromDrop, pickedFromInput } from './dropFiles';
 import { clearCheckerHandoff, peekCheckerHandoff } from './handoff';
-import GdbMap from './GdbMap';
+import { landBalance, landTable, type LandBalance } from '@/lib/gdb/landBalance';
+import LandDialog from './LandDialog';
+import GdbMap, { type MapPlace } from './GdbMap';
 import GdbNormalizeDialog from './GdbNormalizeDialog';
 import { useIsPhone } from './useIsPhone';
 import MenuButton from './MenuButton';
@@ -112,14 +115,25 @@ const TYPE_LABEL: Record<string, string> = {
 
 // ---- CSV report -------------------------------------------------------------------------------------------
 
-function toCsv(rep: SubmissionReport): string {
-  const rows: string[][] = [['STT', 'CSDL', 'Nhóm dữ liệu', 'Lớp dữ liệu', 'Trường', 'Mức', 'Nội dung']];
+const csvText = (rows: string[][]) => {
+  const esc = (s: string) => (/[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  return '\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\r\n');
+};
+
+/** The OBJECTIDs behind a finding, up to 200 ("12 15 40…"). */
+function objectIds(r: Row): string {
+  const ids = [...new Set((r.places ?? []).flatMap((p) => p.ids))];
+  return ids.slice(0, 200).join(' ') + (ids.length > 200 || (r.places?.length ?? 0) >= 200 ? ' …' : '');
+}
+
+function toCsv(rep: SubmissionReport, topology: string): string {
+  const rows: string[][] = [['STT', 'CSDL', 'Nhóm dữ liệu', 'Lớp dữ liệu', 'Trường', 'Mức', 'Nội dung', 'OBJECTID']];
   const LV: Record<Level, string> = { error: 'Lỗi', warn: 'Cảnh báo', info: 'Ghi chú' };
   for (const g of rep.gdbs)
     for (const r of rowsFor(rep, g, { ds: null, cls: null }))
-      rows.push([String(rows.length), g.fileName, r.ds ?? '', r.kind === 'Feature Class' ? r.name : '', r.field ?? '', LV[r.level], r.example ? `${r.text}, vd. "${r.example}"` : r.text]);
-  const esc = (s: string) => (/[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-  return '﻿' + rows.map((r) => r.map(esc).join(',')).join('\r\n');
+      rows.push([String(rows.length), g.fileName, r.ds ?? '', r.kind === 'Feature Class' ? r.name : '', r.field ?? '', LV[r.level], r.example ? `${r.text}, vd. "${r.example}"` : r.text, objectIds(r)]);
+  rows.push([String(rows.length), '', '', '', '', 'Ghi chú', `Topology: ${topology}`]);
+  return csvText(rows);
 }
 
 // ---- Tree (left) ------------------------------------------------------------------------------------------
@@ -233,7 +247,7 @@ function AttributeTable({ c, focusField }: { c: ClassReport; focusField: string 
     const fr = fieldReport.get(k);
     if (!fr) return null;
     const len = `Độ dài ${fr.actual?.length}/${fr.length}`;
-    if (fr.issues.some((i) => /Kiểu dữ liệu/.test(i.text))) return { text: 'Sai kiểu', tone: 'text-red-600' };
+    if (fr.issues.some((i) => i.code === 'type')) return { text: 'Sai kiểu', tone: 'text-red-600' };
     if (fr.issues.some((i) => /Độ dài/.test(i.text) && i.level === 'error')) return { text: len, tone: 'text-red-600' };
     if (fr.issues.some((i) => /Độ dài/.test(i.text))) return { text: len, tone: 'text-amber-600' };
     if (fr.issues.some((i) => /chữ hoa/.test(i.text))) return { text: `→ ${fr.name}`, tone: 'text-amber-600' };
@@ -340,21 +354,35 @@ function Stat({ label, value, status, title }: { label: string; value: ReactNode
 /** One compact line: the facts that matter for the whole geodatabase. */
 interface TopoState {
   busy: boolean;
-  /** Geodatabases measured (by name without .gdb). */
+  /** Geodatabases measured (their folder: two can carry one name). */
   checked: string[];
   error: string | null;
 }
 
+/** What a report says about the topology: always one line, so a report without findings is not taken for a clean one. */
+function topologyLine(rep: SubmissionReport, topo: TopoState): string {
+  if (topo.busy) return 'chưa kiểm xong khi lập báo cáo';
+  if (topo.error) return `không kiểm được (${topo.error})`;
+  const done = rep.gdbs.filter((g) => topo.checked.includes(g.dir));
+  if (!done.length) return 'chưa kiểm (không có đối tượng nào)';
+  const all = done.flatMap((g) => [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses]).flatMap((c) => c.issues.filter((i) => i.code === 'topology'));
+  const errors = all.filter((i) => i.level === 'error').length;
+  const warns = all.filter((i) => i.level === 'warn').length;
+  return `đã kiểm ${done.map((g) => g.fileName).join(', ')} — ${errors || warns ? `${errors} lỗi, ${warns} cảnh báo` : 'đạt'}`;
+}
+
 /** Topology of one geodatabase in a few words: measuring, clean, or how many findings. */
 function TopoStat({ g, topo }: { g: GdbReport; topo: TopoState }) {
-  const db = g.fileName.replace(/\.gdb$/i, '').toLowerCase();
   const hint =
     'Topology như ArcGIS/QGIS kiểm tra: vùng cùng lớp không chồng nhau, không khe hở nhỏ, đối tượng trong ranh quy hoạch, đường cùng loại không trùng, đầu đường không hụt/thừa ≤ 1 m. "Chuẩn hóa TT16" tự sửa.';
   if (topo.busy) return <Stat label="Topology" value={<span className="text-zinc-500">đang kiểm…</span>} title={hint} />;
   if (topo.error) return <Stat label="Topology" value="không kiểm được" status="warn" title={topo.error} />;
-  if (!topo.checked.some((c) => c.toLowerCase() === db)) return null;
-  const n = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].reduce((k, c) => k + c.issues.filter((i) => i.text.startsWith('Topology:') && i.level === 'warn').length, 0);
-  return <Stat label="Topology" value={n ? `${n} cảnh báo` : 'Đạt'} status={n ? 'warn' : 'ok'} title={hint} />;
+  if (!topo.checked.includes(g.dir)) return null;
+  const found = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].flatMap((c) => c.issues.filter((i) => i.code === 'topology'));
+  const errors = found.filter((i) => i.level === 'error').length;
+  const warns = found.filter((i) => i.level === 'warn').length;
+  const text = [errors && `${errors} lỗi`, warns && `${warns} cảnh báo`].filter(Boolean).join(', ');
+  return <Stat label="Topology" value={text || 'Đạt'} status={errors ? 'error' : warns ? 'warn' : 'ok'} title={hint} />;
 }
 
 function SummaryBar({ rep, g, topo }: { rep: SubmissionReport; g: GdbReport; topo: TopoState }) {
@@ -421,9 +449,10 @@ function ProvinceDialog({
   onClose: () => void;
 }) {
   const [code, setCode] = useState(current ?? suggestion?.code ?? '');
+  const box = useDialog(true, onClose);
   const SOURCE = { maHoSoQH: 'theo mã hồ sơ (maHoSoQH)', maThongTinQH: 'theo mã thông tin quy hoạch', location: 'theo vị trí dữ liệu — hãy kiểm tra lại' };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/30 p-4 backdrop-blur-[2px]" role="dialog" aria-modal aria-label="Tỉnh của đồ án">
+    <div ref={box} className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/30 p-4 backdrop-blur-[2px]" role="dialog" aria-modal aria-label="Tỉnh của đồ án">
       <div className="ui-floating ui-pop-in w-full max-w-md p-5">
         <h2 className="text-[16px] font-semibold text-zinc-900">Đồ án thuộc tỉnh nào?</h2>
         <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-500">
@@ -474,16 +503,21 @@ function LevelIcon({ level }: { level: Level }) {
   return <IconCircleDashed width={14} height={14} className="mt-px shrink-0 text-zinc-400" />;
 }
 
+const rowKey = (r: Row) => `${r.ds ?? ''}|${r.cls ?? ''}|${r.field ?? ''}|${r.text}`;
+
 function IssueGroups({
   rows,
   lookup,
   active,
+  at,
   onPick,
 }: {
   rows: Row[];
   lookup: (ds: string | null, cls: string) => ClassReport | undefined;
   active: { cls: string | null; field: string | null };
-  onPick: (r: Row, field: string | null) => void;
+  /** The finding being stepped through (its row key) and which of its places is on the map. */
+  at: { key: string; i: number } | null;
+  onPick: (r: Row, field: string | null, place?: number) => void;
 }) {
   // Consecutive rows about the same object form one block (rowsFor already lists them object by object).
   const groups: { key: string; head: Row; rows: { r: Row; n: number }[] }[] = [];
@@ -518,7 +552,9 @@ function IssueGroups({
             </button>
             <ul className="pb-1.5">
               {list.map(({ r, n }) => {
-                const on = selected && (r.field ?? null) === active.field;
+                const on = selected && (r.field ?? null) === active.field && (!at || at.key === rowKey(r));
+                const places = r.places?.length ?? 0;
+                const here = at?.key === rowKey(r) ? at.i : null;
                 return (
                   <li key={n}>
                     <button
@@ -540,6 +576,21 @@ function IssueGroups({
                         )}
                       </span>
                     </button>
+                    {here !== null && places > 0 && (
+                      <div className="flex items-center gap-1.5 pb-1 pl-[4.25rem] text-[12px] text-zinc-600">
+                        <button className="ui-btn-ghost rounded p-0.5" aria-label="Chỗ trước" disabled={places < 2} onClick={() => onPick(r, r.field ?? null, (here + places - 1) % places)}>
+                          <IconChevron width={14} height={14} className="rotate-180" />
+                        </button>
+                        <span className="tabular-nums">
+                          {here + 1}/{places}
+                          {places >= 200 ? '+' : ''}
+                        </span>
+                        <button className="ui-btn-ghost rounded p-0.5" aria-label="Chỗ sau" disabled={places < 2} onClick={() => onPick(r, r.field ?? null, (here + 1) % places)}>
+                          <IconChevron width={14} height={14} />
+                        </button>
+                        {r.places![here].ids.length > 0 && <span className="truncate font-mono text-[11.5px] text-zinc-500">OBJECTID {r.places![here].ids.join(', ')}</span>}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -571,6 +622,16 @@ export default function GdbChecker() {
   const [gi, setGi] = useState(0);
   const [sel, setSel] = useState<Selection>({ ds: null, cls: null });
   const [focusField, setFocusField] = useState<string | null>(null);
+  /** Place of a finding shown on the map ("1/25" under its row). */
+  const [place, setPlace] = useState<(MapPlace & { key: string; i: number }) | null>(null);
+  const phoneMap = useRef<HTMLDivElement>(null);
+  /** Hectares per land use (measured with the topology). */
+  const [land, setLand] = useState<LandBalance | null>(null);
+  const [landOpen, setLandOpen] = useState(false);
+  const landRef = useRef(land);
+  useEffect(() => {
+    landRef.current = land;
+  }, [land]);
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [levels, setLevels] = useState<Record<Level, boolean>>({ error: true, warn: true, info: false });
@@ -605,21 +666,57 @@ export default function GdbChecker() {
   const zipRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => () => workerRef.current?.terminate(), []);
+  /** Measures the topology beside the first worker, so that a change of province is answered at once. */
+  const auditRef = useRef<Worker | null>(null);
+  useEffect(
+    () => () => {
+      workerRef.current?.terminate();
+      auditRef.current?.terminate();
+    },
+    [],
+  );
+  const measureTopology = (files: Picked[], report: SubmissionReport) => {
+    const a = new Worker(new URL('../workers/gdb.worker.ts', import.meta.url), { type: 'module' });
+    auditRef.current = a;
+    const fail = (error: string) => setTopo({ busy: false, checked: [], error });
+    a.onmessage = (ev: MessageEvent<GdbWorkerResponse>) => {
+      const m = ev.data;
+      if (m.type === 'audit') {
+        if (m.found) {
+          workerRef.current?.postMessage({ type: 'audited', found: m.found } satisfies GdbWorkerRequest);
+          // Of one dossier: two opened together have two of each.
+          const side = (db: string) => {
+            const of = m.found!.filter((f) => report.gdbs.find((g) => g.dir === f.dir)?.database === db);
+            return of.length === 1 ? of[0].land : null;
+          };
+          setLand(landBalance(side('HienTrang'), side('QuyHoach')));
+        } else fail(m.error ?? 'lỗi không rõ');
+      } else if (m.type === 'twins') {
+        setConflicts(m.conflicts);
+        a.terminate();
+      }
+    };
+    a.onerror = () => {
+      a.terminate();
+      fail('trình duyệt dừng việc kiểm, có thể thiếu bộ nhớ');
+    };
+    a.postMessage({ type: 'audit', files, databases: Object.fromEntries(report.gdbs.map((g) => [g.dir, g.database])) } satisfies GdbWorkerRequest);
+  };
   useEffect(() => {
     // React has no typed prop for these non-standard attributes.
     folderRef.current?.setAttribute('webkitdirectory', '');
     folderRef.current?.setAttribute('directory', '');
   });
 
-  const run = (files: Picked[]) => {
+  const run = (files: Picked[], code: string | null = null) => {
     if (!files.length) return;
     setPicked(files);
     setBusy(true);
     setError(null);
     setProgress(null);
-    setProvince(null);
+    setProvince(code);
     workerRef.current?.terminate();
+    auditRef.current?.terminate();
     const w = new Worker(new URL('../workers/gdb.worker.ts', import.meta.url), { type: 'module' });
     workerRef.current = w;
     // The worker stays alive with the picked files so a province change re-checks without picking them again.
@@ -629,12 +726,13 @@ export default function GdbChecker() {
     setMapLoading(true);
     setTopo({ busy: true, checked: [], error: null });
     setConflicts(null);
+    setLand(null);
     w.onmessage = (ev: MessageEvent<GdbWorkerResponse>) => {
       const m = ev.data;
       if (m.type === 'progress') setProgress(m);
-      else if (m.type === 'twins') setConflicts(m.conflicts);
+      else if (m.type === 'audit' || m.type === 'twins') return; // (the second worker's)
       else if (m.type === 'topology') {
-        setTopo({ busy: false, checked: m.checked, error: m.error ?? null });
+        setTopo({ busy: false, checked: m.checked, error: null });
         // A new object: the report was changed in the worker, not here.
         if (m.report) setRep(m.report);
       } else if (m.type === 'map') {
@@ -658,9 +756,11 @@ export default function GdbChecker() {
           clearCheckerHandoff();
           setRep(m.report);
           if (fresh) {
-            setAskProvince(true);
+            measureTopology(files, m.report);
+            setAskProvince(!code);
             setGi(0);
             setSel({ ds: null, cls: null });
+            setPlace(null);
             setFocusField(null);
             setFilter('all');
             setQuery('');
@@ -671,10 +771,21 @@ export default function GdbChecker() {
       }
     };
     w.onerror = () => {
+      w.terminate();
+      workerRef.current = null;
       setBusy(false);
-      setError('Trình duyệt dừng việc kiểm tra (dữ liệu quá lớn?).');
+      setMapLoading(false);
+      if (fresh) {
+        auditRef.current?.terminate();
+        setTopo({ busy: false, checked: [], error: null });
+        setError('Trình duyệt dừng việc kiểm tra (thiếu bộ nhớ, hoặc trang đã có bản mới). Hãy tải lại trang rồi mở lại dữ liệu.');
+      } else {
+        // The report is there: only the map (or the last re-check) is missing.
+        setMapError('Trình duyệt dừng việc dựng bản đồ (thiếu bộ nhớ?).');
+        setTopo((t) => (t.busy ? { busy: false, checked: [], error: 'trình duyệt dừng việc kiểm' } : t));
+      }
     };
-    w.postMessage({ type: 'check', files } satisfies GdbWorkerRequest);
+    w.postMessage({ type: 'check', files, provinceCode: code } satisfies GdbWorkerRequest);
   };
   // A HoSoGIS.zip handed over by "Bóc tách DWG → TT16" (client-side navigation).
   useEffect(() => {
@@ -682,11 +793,16 @@ export default function GdbChecker() {
     if (!files?.length) return;
     const t = setTimeout(() => run(files.map((file) => ({ path: file.name, file }))));
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
   }, []);
   /** Re-check the same files with a province chosen by the user (null = from the planning codes). */
   const recheck = (code: string | null) => {
     setProvince(code);
-    if (!workerRef.current) return;
+    if (!workerRef.current) {
+      // The worker was stopped by the browser: read the files again with the province chosen.
+      if (picked.length) run(picked, code);
+      return;
+    }
     setBusy(true);
     workerRef.current.postMessage({ type: 'recheck', provinceCode: code } satisfies GdbWorkerRequest);
   };
@@ -709,16 +825,34 @@ export default function GdbChecker() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const download = () => {
-    if (rep) save(new Blob([toCsv(rep)], { type: 'text/csv;charset=utf-8' }), `kiem-tra-TT16-${new Date().toISOString().slice(0, 10)}.csv`);
+  // The topology is measured after the report is shown: a report asked for meanwhile waits for it.
+  const latest = useRef({ rep, topo });
+  useEffect(() => {
+    latest.current = { rep, topo };
+  }, [rep, topo]);
+  const measured = async () => {
+    const t0 = Date.now();
+    while (latest.current.topo.busy && Date.now() - t0 < 180_000) await new Promise((r) => setTimeout(r, 200));
+    return latest.current;
+  };
+  const download = async () => {
+    const { rep, topo } = await measured();
+    if (rep) save(new Blob([toCsv(rep, topologyLine(rep, topo))], { type: 'text/csv;charset=utf-8' }), `kiem-tra-TT16-${new Date().toISOString().slice(0, 10)}.csv`);
+  };
+  const downloadLand = () => {
+    if (!land) return;
+    const t = landTable(land);
+    const rows = [[...t.head, 'Cần xem'], ...t.body.map((r, i) => [...r, t.flags[i] ?? '']), ...t.foot.map((r) => [...r, ''])];
+    save(new Blob([csvText(rows)], { type: 'text/csv;charset=utf-8' }), 'co-cau-su-dung-dat.csv');
   };
   const downloadPdf = async () => {
     if (!rep || pdfBusy) return;
     setPdfBusy(true);
     try {
-      const { buildGdbPdf } = await import('./gdbPdf');
+      const [{ buildGdbPdf }, { rep, topo }] = await Promise.all([import('./gdbPdf'), measured()]);
+      if (!rep) return;
       // "Ghi chú" (reference classes not present) follow the level toggle of the issue table.
-      const { blob, fileName } = await buildGdbPdf(rep, { includeInfo: levels.info });
+      const { blob, fileName } = await buildGdbPdf(rep, { includeInfo: levels.info, topology: topologyLine(rep, topo), land: landRef.current });
       save(blob, fileName);
     } catch (e) {
       setError(`Không tạo được báo cáo PDF: ${e instanceof Error ? e.message : String(e)}`);
@@ -840,6 +974,7 @@ export default function GdbChecker() {
   const presentCls = [...g.datasets.flatMap((d) => d.classes), ...g.rootClasses].filter((c) => c.status !== 'absent').length;
   const select = (s: Selection) => {
     setSel(s);
+    setPlace(null);
     setFocusField(null);
     setTableOpen(true);
   };
@@ -950,13 +1085,19 @@ export default function GdbChecker() {
                 items={[
                   { label: 'Báo cáo PDF', hint: 'Kết luận, bảng tổng hợp và danh sách lỗi', onSelect: downloadPdf },
                   { label: 'Bảng CSV', hint: 'Mở bằng Excel', onSelect: download },
+                  {
+                    label: 'Cơ cấu sử dụng đất',
+                    hint: land ? 'Hiện trạng và quy hoạch, ha và %' : topo.busy ? 'Đang tính…' : 'Không có vùng đất nào',
+                    disabled: !land,
+                    onSelect: () => setLandOpen(true),
+                  },
                 ]}
               />
               {!phone && <span className="mx-0.5 h-6 w-px shrink-0 bg-zinc-200" aria-hidden />}
               <button
                 className="ui-btn-primary"
                 onClick={() => setNormalizeOpen(true)}
-                title="Dựng lại các geodatabase đúng chuẩn Thông tư 16 (giữ nguyên hình học) và tải về"
+                title="Dựng lại các geodatabase đúng chuẩn Thông tư 16 (sửa cả topology) và tải về"
               >
                 <IconDatabaseCheck width={15} height={15} /> Chuẩn hóa TT16
               </button>
@@ -1088,10 +1229,14 @@ export default function GdbChecker() {
               rows={shown}
               lookup={(ds, name) => (ds === ROOT ? g.rootClasses : (g.datasets.find((d) => (d.actualName ?? d.name) === ds)?.classes ?? [])).find((c) => c.name === name)}
               active={{ cls: sel.cls, field: focusField }}
-              onPick={(r, field) => {
+              at={place}
+              onPick={(r, field, i = 0) => {
                 if (r.cls) {
                   setSel({ ds: r.ds, cls: r.cls });
                   setFocusField(field);
+                  const p = r.places?.[i];
+                  setPlace((old) => (p ? { ...p, key: rowKey(r), i, token: (old?.token ?? 0) + 1 } : null));
+                  if (p && phone) phoneMap.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 } else if (r.ds) select({ ds: r.ds, cls: null });
               }}
             />
@@ -1122,8 +1267,8 @@ export default function GdbChecker() {
               {error && <div className="px-3 pt-2">{errorBox}</div>}
               <aside className="flex max-h-[45dvh] shrink-0 flex-col border-b border-zinc-200 bg-white">{tree}</aside>
               {!sel.ds && !sel.cls && <SummaryBar rep={rep} g={g} topo={topo} />}
-              <div className="relative h-[60dvh] min-h-[240px] shrink-0">
-                <GdbMap doc={mapDoc} gdbName={g.fileName} focusClass={focusClass} loading={mapLoading} error={mapError} onSelectClass={onMapClass} />
+              <div ref={phoneMap} className="relative h-[60dvh] min-h-[240px] shrink-0">
+                <GdbMap doc={mapDoc} gdbName={g.fileName} focusClass={focusClass} place={place} loading={mapLoading} error={mapError} onSelectClass={onMapClass} />
               </div>
               {selectedClass && (
                 <div className="h-[65dvh] shrink-0 border-t border-zinc-200 bg-white">
@@ -1154,6 +1299,7 @@ export default function GdbChecker() {
                 doc={mapDoc}
                 gdbName={g.fileName}
                 focusClass={focusClass}
+                place={place}
                 loading={mapLoading}
                 error={mapError}
                 onSelectClass={onMapClass}
@@ -1282,6 +1428,8 @@ export default function GdbChecker() {
           }}
         />
       )}
+
+      {landOpen && land && <LandDialog balance={land} onCsv={downloadLand} onClose={() => setLandOpen(false)} />}
 
       {askProvince && (
         <ProvinceDialog

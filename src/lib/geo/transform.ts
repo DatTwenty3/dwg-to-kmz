@@ -183,7 +183,7 @@ export function transformDocument(doc: CadDocument, crs: CrsOptions): CadDocumen
           break;
         }
         const rotation = groundRotation(tf, e.position[0], e.position[1], position, e.rotation, step);
-        entities.push({ ...e, position, height: e.height * scale, rotation });
+        entities.push({ ...e, position, height: e.height * scale, rotation, ...(e.anchors ? { anchors: e.anchors.map(tp).filter((a) => a !== null) } : {}) });
         break;
       }
       case 'table': {

@@ -6,15 +6,15 @@
 // Pure functions (no DOM): the worker src/workers/dwgTt16.worker.ts runs them, tests run them in Node.
 import type { CadDocument, Vec2, XrefInsert } from '@/lib/cad/types';
 import { colorRole, colorSuggestion, type ColorContext } from './colorClass';
-import { drawingTexts, findBoundary, insideFlags, layerRows, pickBoundary, type BoundaryCandidate, type LayerRow } from './inventory';
+import { drawingTexts, findBoundary, insideFlags, layerRows, likelyBoundary, pickBoundary, strayBoundaries, type BoundaryCandidate, type LayerRow } from './inventory';
 import { findLabelBoxesAcross, LABEL_BOX_REASON } from './labelBox';
 import { findSuspectBoxesAcross } from './suspectBox';
 import { guessRole, roleById, type RoleId } from './roles';
 import { foldVietnamese } from '@/lib/geo/provinces';
 import { pickSection } from './section';
 import { domainCode } from '@/lib/gdb/tt16Schema';
-import { compactName, LAND_USE_M1, layerLandUse, sameLandUse, suggest, type GeomKind } from './suggest';
-import { retarget, templateLookup, type MappingEntry, type MappingTemplate, type TargetDb, type TemplateRule } from './template';
+import { compactName, houseSized, isNeutralLayer, LAND_USE_M1, layerLandUse, prettyLayer, sameLandUse, suggest, type GeomKind } from './suggest';
+import { retarget, templateLookup, type MappingEntry, type MappingTemplate, type SavedEntry, type TargetDb, type TemplateRule } from './template';
 import { placeXref, resolveXref, xrefNameRole, xrefOwners, type FolderFile, type MainDrawing } from './xrefs';
 
 export * from './cadLayers';
@@ -243,14 +243,28 @@ export function colorContexts(a: Pick<Analysis, 'drawings' | 'section'>): Map<st
   return new Map(a.drawings.map((d) => [d.id, { section: a.section, role: d.role }]));
 }
 
+/** "BẢN ĐỒ QUY HOẠCH THOÁT NƯỚC THẢI" — by the title, else the file name; a map of both networks is not one. */
+function isWasteMap(d: Pick<DrawingInfo, 'title' | 'name'>): boolean {
+  const says = [d.title ?? '', d.name].map((t) => compactName(t)).find((t) => /thoatnuoc|nuocthai|nuocmua/.test(t)) ?? '';
+  return /nuoc(ban|thai)|vesinhmoitruong/.test(says) && !/mua|caodonen|sannen|chuanbikythuat/.test(says);
+}
+
 /** Mapping rows of every drawing for one Mục (the rows split by colour group depend on it). */
-export function analysisRows(parsed: ParsedDrawing[], a: Pick<Analysis, 'drawings' | 'inside' | 'section'>): LayerRow[] {
+export function analysisRows(parsed: ParsedDrawing[], a: Pick<Analysis, 'drawings' | 'inside' | 'section' | 'boundary'>): LayerRow[] {
   const ctx = colorContexts(a);
   const items = parsed.map((p) => ({ doc: p.doc, inside: a.inside.get(p.id)! }));
   const boxes = findLabelBoxesAcross(items);
   // Rectangles that look like a label box without being an exact MTEXT boundary: suggested only, gathered in the page's list.
   const suspects = findSuspectBoxesAcross(items, boxes);
-  return parsed.flatMap((p, k) => layerRows(p.id, p.doc, a.inside.get(p.id)!, ctx.get(p.id), boxes[k], suspects[k]));
+  const infoOf = new Map(a.drawings.map((d) => [d.id, d]));
+  return parsed.flatMap((p, k) => {
+    const rows = layerRows(p.id, p.doc, a.inside.get(p.id)!, ctx.get(p.id), boxes[k], suspects[k]);
+    const d = infoOf.get(p.id);
+    if (d?.role === 'qh-tn' && isWasteMap(d)) for (const r of rows) r.wasteMap = true;
+    const likely = a.boundary === null && d && roleById(d.role).db ? likelyBoundary(p.doc) : null;
+    if (likely) for (const r of rows) if (r.kind === 'L' && r.layer === likely.layer) r.likelyBoundary = likely.share;
+    return rows;
+  });
 }
 
 /**
@@ -285,6 +299,7 @@ export function analyzeDrawings(parsed: ParsedDrawing[], section?: number | null
         ? { ...guessed.get(p.id)!, role: 'qh-sdd' as RoleId }
         : guessed.get(p.id)!;
     const flags = insideFlags(p.doc, boundary?.ring ?? null);
+    if (!boundary) for (const i of strayBoundaries(p.doc)) flags[i] = 0;
     inside.set(p.id, flags);
     let n = 0;
     for (const f of flags) n += f;
@@ -347,7 +362,7 @@ export function analyzeDrawings(parsed: ParsedDrawing[], section?: number | null
     if (!counts.size) counts = tallyHatches(() => true);
     chosen = pickSection(titles, counts);
   }
-  const base = { drawings, inside, section: chosen.section };
+  const base = { drawings, inside, section: chosen.section, boundary };
   return { drawings, rows: analysisRows(parsed, base), boundary, inside, section: chosen.section, sectionWhy: chosen.why };
 }
 
@@ -379,6 +394,9 @@ function factsOf(row: LayerRow, rows: readonly LayerRow[]) {
     layerHasPolygons: polygonLayers(rows).has(`${row.drawing}\u0001${row.layer}`),
     numericShare: row.numericShare,
     wideLine: row.wide,
+    shapes: row.kind === 'A' ? row.count : row.closed,
+    medianArea: row.medianArea,
+    wasteMap: row.wasteMap,
   };
 }
 
@@ -403,12 +421,40 @@ function staleRule(t: MappingEntry): boolean {
  * specific label stays.
  */
 export function suggestRow(row: LayerRow, role: RoleId, rows: readonly LayerRow[]): MappingState {
-  const s = suggest(role, row.layer, row.kind, factsOf(row, rows));
+  const s = byColour(row, role, rows);
+  // Tập Sơn: "WASTE WATER PIPE" holds 63 arrows that show where the water flows, Lưu Nghiệp Anh: "THOAT NUOC MUA" 27 outlets
+  // — no pipe at all, so they are not written until the user says so.
+  if (row.symbolLength !== undefined && s.target && /\/MangLuoi\w+_L$/.test(s.target))
+    return { target: null, phanLoai: '', source: 'auto', unknown: true, reason: `Tên layer nói "${s.phanLoai}" nhưng hầu hết các nét dài đúng ${row.symbolLength.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} m — có thể là ký hiệu (mũi tên hướng chảy, miệng xả, cột điện…); nếu đúng là tuyến, hãy chọn lớp` };
+  if (row.likelyBoundary === undefined || s.target) return s;
+  return {
+    ...s,
+    unknown: true,
+    reason: `Chưa tìm thấy ranh lập quy hoạch; đường khép kín của layer này bao ${Math.round(row.likelyBoundary * 100)} % diện tích vùng tô — nếu là ranh, hãy chọn lớp RanhGioiQuyHoach_A`,
+  };
+}
+
+/** A layer name that says something, though not a land use: "CAU CONG", "P Dat phuc hop" — not "0", "H-12", "hatch". */
+const saysSomething = (layer: string) => !isNeutralLayer(compactName(layer)) && (prettyLayer(layer).match(/\p{L}{2,}/gu) ?? []).some((w) => !/^(hatch|hat|hath|solid|level|layer|mau|vung|nen|to)$/i.test(w));
+
+function byColour(row: LayerRow, role: RoleId, rows: readonly LayerRow[]): MappingState {
+  const facts = factsOf(row, rows);
+  const s = suggest(role, row.layer, row.kind, facts);
   const byName: MappingState = { target: s.target, phanLoai: s.phanLoai, source: 'auto', reason: s.reason, unknown: s.unknown, ...(s.review ? { review: true } : {}) };
   const info = row.colorKey ? (row.colorMatch ?? null) : null;
   const c = colorSuggestion(info, role);
   if (!c || !info) return byName;
   const nameLand = !!s.target && LAND_USE_CLASS.test(s.target);
+  // Hatches on a layer that means nothing ("0", "1", "TEXT") in the very colour of Phụ lục I: the colour is all there is
+  // to go by, and dropping them would lose land in silence.
+  if (!s.target && !s.unknown && info.level === 'exact' && isNeutralLayer(compactName(row.layer))) {
+    if (roleById(role).db === 'HienTrang' && c.phanLoai === 'Đất ở' && houseSized(facts))
+      return { target: c.target!.replace(/[^/]+\/[^/]+$/, 'HienTrangKhongGianKienTrucCanhQuan/CongTrinh_A'), phanLoai: 'Công trình xây dựng', source: 'auto', review: true, reason: `${c.reason}, nhưng ${row.count} vùng có cỡ một căn nhà (trung vị ${Math.round(row.medianArea!)} m²) — hãy xem lại` };
+    return { target: c.target, phanLoai: c.phanLoai, source: 'auto', review: true, reason: `${c.reason}; layer "${row.layer}" không nói gì về loại đất — hãy xem lại` };
+  }
+  // A lot named "NHÀ …" on a planning map, filled in the colour of residential land, is land.
+  const lot = !nameLand && !!s.target && /\/CongTrinh_A$/.test(s.target) && roleById(role).db === 'QuyHoach' && info.level === 'exact' && /^Đất (ở|hỗn hợp)$/.test(c.phanLoai);
+  if (lot) return { target: c.target, phanLoai: c.phanLoai, source: 'auto', review: true, reason: `${c.reason} (tên layer gợi ý "${s.phanLoai}")` };
   // A decisive name rule (a building class, a deliberately dropped layer) is not overridden by a colour.
   if ((s.target && !nameLand) || (!s.target && !s.unknown)) return byName;
   const colour: MappingState = { target: c.target, phanLoai: c.phanLoai, source: 'auto', reason: c.reason, unknown: c.unknown };
@@ -418,10 +464,12 @@ export function suggestRow(row: LayerRow, role: RoleId, rows: readonly LayerRow[
     if (nameLand && candidates.some((u) => sameLandUse(u, s.phanLoai))) return { ...byName, reason: `${c.reason}; theo tên layer: ${s.phanLoai}` };
     return colour;
   }
-  if (!nameLand) return colour;
+  if (!nameLand) return saysSomething(row.layer) ? { ...colour, review: true, reason: `${c.reason}; tên layer "${row.layer}" không phải tên loại đất đó — hãy xem lại` } : colour;
   if (s.phanLoai === c.phanLoai) return colour;
   if (sameLandUse(s.phanLoai, c.phanLoai)) return { ...byName, reason: `${c.reason}; giữ theo tên layer: ${s.phanLoai}` };
-  return { ...colour, review: true, reason: `${c.reason} (tên layer gợi ý "${s.phanLoai}")` };
+  // Red, yellow, green… (1–9) are the colours everyone picks without a table.
+  const plain = info.aci <= 9 ? `; màu cơ bản số ${info.aci} hay được dùng tùy ý, nếu sai hãy chọn theo tên layer` : '';
+  return { ...colour, review: true, reason: `${c.reason} (tên layer gợi ý "${s.phanLoai}")${plain}` };
 }
 
 /**
@@ -453,15 +501,40 @@ export function retargetState(s: MappingState, db: TargetDb): MappingState {
   return { ...s, target: null, unknown: true, review: false, reason: `Lớp ${cls} chưa có trong ${db}.gdb — hãy chọn lớp khác` };
 }
 
+/**
+ * Labels only the built-in rules write for infrastructure and buildings. A rule of an old template (no `source`) with
+ * one of them was a guess of the machine — a class the user picks for an unknown layer carries the layer's name.
+ */
+const BUILT_IN_LABEL =
+  /^(Đường ống cấp nước|Tuyến thoát nước (mưa|thải)|Cống ngầm thoát nước (mưa|thải)|Hố ga.*|Giếng thu|Miệng xả|Tuyến cáp thông tin|Tuyến (điện|thông tin) (nổi|ngầm)|Đường dây.*|Trạm (biến áp|cấp nước|xử lý nước thải|thu phát sóng|thông tin|BTS).*|Trụ cứu hỏa|Khu xử lý chất thải rắn|Nhà, công trình|Công trình xây dựng|Nhà (tạm|kiên cố|bán kiên cố)|Tim đường|Lòng đường|Chỉ giới (đường đỏ|xây dựng)|Hệ thống đường|Cầu, cống)$/;
+
+/**
+ * A saved rule against what the rules say today. The user's own choice always wins. A rule of an old template, which
+ * kept the guesses of the machine along with the choices of the user, is taken as a choice only where it cannot be an old guess:
+ * otherwise a mistake corrected in the rules would stay for ever on the computers that have exported once.
+ */
+function applySaved(t: SavedEntry, today: MappingState): MappingState {
+  const { manual, ...entry } = t;
+  const saved: MappingState = { ...entry, source: 'template', reason: 'Theo mẫu ghép đã lưu' };
+  // "Bỏ qua" was only ever saved as a choice.
+  if (manual || !t.target) return saved;
+  if (t.target === today.target && t.phanLoai === today.phanLoai) return today;
+  const cls = t.target.split('/').pop();
+  if (BUILT_IN_LABEL.test(t.phanLoai)) {
+    const before = `lần xuất trước ghi vào ${cls} (${t.phanLoai})`;
+    return today.target ? { ...today, review: true, reason: `${today.reason}; ${before} — hãy xem lại` } : { ...today, reason: `${today.reason}; ${before}` };
+  }
+  return today.target ? { ...saved, review: true, reason: `Theo mẫu ghép cũ; quy tắc hiện nay gợi ý ${today.target.split('/').pop()} (${today.phanLoai}) — hãy xem lại` } : saved;
+}
+
 function resolveByRole(row: LayerRow, role: RoleId, lookup: ReturnType<typeof templateLookup>, rows: readonly LayerRow[]): MappingState {
-  const fromTemplate = (t: MappingEntry): MappingState => ({ ...t, source: 'template', reason: 'Theo mẫu ghép đã lưu' });
-  if (!roleById(role).db) return suggestRow(row, role, rows);
-  const exact = lookup(role, ruleLayer(row), row.kind as GeomKind, row.colorKey ? row.color : undefined);
-  if (exact && !staleRule(exact)) return fromTemplate(exact);
   const s = suggestRow(row, role, rows);
+  if (!roleById(role).db) return s;
+  const exact = lookup(role, ruleLayer(row), row.kind as GeomKind, row.colorKey ? row.color : undefined);
+  if (exact && !staleRule(exact)) return applySaved(exact, s);
   if (row.colorKey && s.unknown) {
     const legacy = lookup(role, row.layer, row.kind as GeomKind);
-    if (legacy && !staleRule(legacy)) return fromTemplate(legacy);
+    if (legacy && !staleRule(legacy)) return applySaved(legacy, s);
   }
   return s;
 }
@@ -500,8 +573,9 @@ export function unmappedRows(rows: LayerRow[], mapping: Map<string, MappingEntry
 }
 
 /**
- * Decisions worth keeping in the template: every row sent to a class, and the rows the user (or the template)
- * chose to leave out. Built-in "leave out" suggestions are not stored — the rules give them again.
+ * Decisions worth keeping in the template: what the user chose, a class or "bỏ qua". The suggestions of the built-in
+ * rules are never stored — the rules give them again, with their "cần xem" flag, and better ones once they are improved
+ * (stored, a wrong guess came back as "theo mẫu"). Rules already in the template stay there (mergeTemplate).
  */
 export function templateDecisions(drawings: Pick<DrawingInfo, 'id' | 'role' | 'dbOverride'>[], rows: LayerRow[], mapping: Map<string, MappingState>): TemplateRule[] {
   // A drawing written to another geodatabase than its map kind feeds is a one-off: its decisions are not learnt.
@@ -511,8 +585,8 @@ export function templateDecisions(drawings: Pick<DrawingInfo, 'id' | 'role' | 'd
     const role = roleOf.get(r.drawing);
     const m = mapping.get(r.key);
     if (!role || !roleById(role).db || !m || r.count === 0) continue;
-    if (!m.target && m.source === 'auto') continue;
-    out.push({ role, layer: compactName(ruleLayer(r)), kind: r.kind, ...(r.colorKey ? { color: r.color.toLowerCase() } : {}), target: m.target, phanLoai: m.phanLoai });
+    if (m.source !== 'manual') continue;
+    out.push({ source: 'manual', role, layer: compactName(ruleLayer(r)), kind: r.kind, ...(r.colorKey ? { color: r.color.toLowerCase() } : {}), target: m.target, phanLoai: m.phanLoai });
   }
   return out;
 }

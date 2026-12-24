@@ -59,8 +59,8 @@ export default function CrsStep({
       <div className="ui-pop-in mt-6 text-center" style={{ animationDelay: '0.12s' }}>
         <h2 className="text-xl font-semibold tracking-tight text-zinc-900">Chọn hệ tọa độ của bản vẽ</h2>
         <p className="mx-auto mt-1.5 max-w-lg text-sm leading-relaxed text-zinc-500">
-          Chọn tỉnh / thành nơi bản vẽ được lập (theo địa giới cũ nếu bản vẽ có trước 2025) rồi mở bản đồ — vẫn đổi lại được ở bảng
-          bên trái bản đồ.
+          Chọn tỉnh / thành nơi bản vẽ được lập (theo địa giới cũ nếu bản vẽ có trước 2025) rồi mở bản đồ. Sau đó vẫn đổi được
+          trong tab Tọa độ.
         </p>
       </div>
 

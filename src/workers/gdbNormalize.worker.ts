@@ -2,10 +2,11 @@
 // "Chuẩn hóa TT16" off the main thread: GDAL (gdalRuntime.ts) rebuilds the uploaded geodatabases following the
 // plan of src/lib/gdb/normalize.ts, then the result is zipped as HoSoGIS.zip (HoSoGIS/<CSDL>.gdb/… + the folder's other files) and checked
 // again. Nothing leaves the browser.
-import { collectGdbs, gdbEntriesFromZip, readCatalog, runCheck, type GdbCatalog, type GdbEntry, type SubmissionReport } from '@/lib/gdb';
+import { collectGdbs, pickedEntries, readCatalog, runCheck, type GdbCatalog, type SubmissionReport } from '@/lib/gdb';
 import { executePlan, planNormalization, type NormalizeOptions, type NormalizeSource } from '@/lib/gdb/normalize';
 import type { UnreadableClass } from '@/lib/gdb/unreadable';
 import { carriedEntries, carryFiles } from '@/lib/gdb/carry';
+import { compareGdbs, type Comparison } from '@/lib/gdb/compare';
 import { fixGdalOutput } from '@/lib/gdb/gdalFix';
 import { fixSourceTopology } from '@/lib/gdb/topologyCheck';
 import { checkWrittenGeometry, datasetKey, gdal, gdalFailure, gdbZipFile, geojsonZipFile, nextPrefix, openAll, outputEntries, schemaFiles, zipEntries } from './gdalRuntime';
@@ -24,7 +25,7 @@ export type NormalizeRequest = {
 };
 export type NormalizeResponse =
   | { type: 'progress'; stage: string; done: number; total: number }
-  | { type: 'done'; zip: Blob; fileName: string; notes: string[]; /** Classes of the upload that are not in the result. */ unreadable: UnreadableClass[]; report: SubmissionReport; outputs: string[]; ms: number }
+  | { type: 'done'; zip: Blob; fileName: string; notes: string[]; /** Classes of the upload that are not in the result. */ unreadable: UnreadableClass[]; report: SubmissionReport; /** What changed, counted against the upload. */ changes: Comparison | null; outputs: string[]; ms: number }
   | { type: 'error'; message: string };
 
 const post = (m: NormalizeResponse) => self.postMessage(m);
@@ -32,11 +33,7 @@ const post = (m: NormalizeResponse) => self.postMessage(m);
 async function normalize(req: NormalizeRequest) {
   const t0 = performance.now();
   // 1. Files → geodatabase folders.
-  const entries: GdbEntry[] = [];
-  for (const { path, file } of req.files) {
-    if (/\.zip$/i.test(path)) entries.push(...(await gdbEntriesFromZip(await file.arrayBuffer(), path)));
-    else entries.push({ path, read: async () => new Uint8Array(await file.arrayBuffer()) });
-  }
+  const { entries } = await pickedEntries(req.files);
   const { gdbs } = collectGdbs(entries);
   if (!gdbs.length) throw new Error('Không có geodatabase nào để chuẩn hóa.');
 
@@ -88,11 +85,24 @@ async function normalize(req: NormalizeRequest) {
       return to && after ? [{ from: s.name, to, before: s.catalog, after }] : [];
     }),
   );
+  // Objects and areas before → after: against the files uploaded, by the area ArcGIS wrote.
+  let changes: Comparison | null = null;
+  try {
+    changes = compareGdbs(
+      sources.flatMap((s) => {
+        const to = plan.outputOf?.[s.key];
+        const after = to && written.get(`${to}.gdb`);
+        return after ? [{ db: to, before: s.catalog, after }] : [];
+      }),
+    );
+  } catch {
+    /* the table is a help, never a reason to lose the result */
+  }
   const all = [...outEntries, ...carried.files.map((f) => ({ ...f, read: async () => f.bytes }))];
   const zip = await zipEntries(all);
   post({ type: 'progress', stage: 'Kiểm tra lại bản chuẩn hóa', done: 0, total: 1 });
   const report = await runCheck(all, undefined, { provinceCode: req.provinceCode });
-  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...carried.notes, ...plan.notes, ...topo.notes, ...geometryNotes], unreadable: plan.unreadable, report, outputs: plan.outputs, ms: performance.now() - t0 });
+  post({ type: 'done', zip, fileName: 'HoSoGIS.zip', notes: [...carried.notes, ...plan.notes, ...topo.notes, ...geometryNotes], unreadable: plan.unreadable, report, changes, outputs: plan.outputs, ms: performance.now() - t0 });
 }
 
 self.onmessage = (ev: MessageEvent<NormalizeRequest>) => {

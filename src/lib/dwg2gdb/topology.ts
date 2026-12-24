@@ -657,7 +657,14 @@ function cutOrder<T extends { i: number; area: number; box: number[] }>(items: T
   return out;
 }
 
-function cutOverlaps(features: GisFeature[], only?: Set<number>, twins: readonly TwinPair[] = []): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
+/** A region inside another (a hamlet in its commune): both are true, unlike two parcels on the same ground. */
+const nestedRegions = (cls: string, a: { m: Multi; area: number }, b: { m: Multi; area: number }): boolean => {
+  if (!TERRITORY_CLASSES.test(cls)) return false;
+  const x = attempt('intersection', a.m, [b.m]);
+  return !!x && multiArea(x) >= 0.95 * Math.min(a.area, b.area);
+};
+
+function cutOverlaps(features: GisFeature[], only?: Set<number>, twins: readonly TwinPair[] = [], cls = ''): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
   const items = features.map((f, i) => ({ i, m: geomOf(f), area: multiArea(geomOf(f)), box: multiBox(geomOf(f)) }));
   const order = cutOrder(items, features, twins);
   const index = new SegIndex(cellFor(boxOf(items.flatMap((t) => [[t.box[0], t.box[1]], [t.box[2], t.box[3]]])), items.length));
@@ -670,7 +677,7 @@ function cutOverlaps(features: GisFeature[], only?: Set<number>, twins: readonly
     const others = new Set<number>();
     for (const s of index.near(it.box, 0)) others.add(s.owner);
     // (`only`: the features just moved — a pair of two others is as it was)
-    const subtract = [...others].map((o) => final.get(o)!).filter((o) => o && boxesMeet(o.box, it.box) && o.area > 0 && (!only || only.has(it.i) || only.has(o.i)));
+    const subtract = [...others].map((o) => final.get(o)!).filter((o) => o && boxesMeet(o.box, it.box) && o.area > 0 && (!only || only.has(it.i) || only.has(o.i)) && !nestedRegions(cls, it, o));
     if (subtract.length) {
       const d = difference(it.m, subtract.map((o) => o.m));
       failed += d.failed;
@@ -709,9 +716,13 @@ const realGap = (hole: Ring) => {
   return a > GAP_ROUNDING_M2 && (2 * a) / ringLength(hole) >= XY_TOLERANCE;
 };
 
-const isGap = (hole: Ring) => {
+/** Buildings and road surfaces do not cover the ground: a yard, an alley, a traffic island between them is no gap. */
+const OBJECT_AREAS = /^(CongTrinh|MangLuoiGiaoThong)\w*_A$/i;
+const OBJECT_GAP_M = 0.3;
+const isGap = (hole: Ring, cls = '') => {
   const a = ringArea(hole);
   if (a >= GAP_MAX_M2) return false;
+  if (OBJECT_AREAS.test(cls)) return a < TINY_M2 || (2 * a) / ringLength(hole) < OBJECT_GAP_M;
   return a < GAP_SMALL_M2 || (2 * a) / ringLength(hole) < GAP_THIN_M;
 };
 
@@ -750,7 +761,7 @@ function roadCopies(roads: GisFeature[], land: GisFeature[]): Set<GisFeature> {
 
 /** Land use cut where it lies on the road surfaces (hosoquyhoach.gis.vn "Lô đất đè giao thông": a parcel is cut along the
  *  red line). Road land stays: it is the road ("Thiếu vùng giao thông" when it is missing). Returns the parcels and how many were cut. */
-function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
+function cutByRoads(features: GisFeature[], roads: Multi[], onCut: (f: GisFeature) => void = () => {}): { features: GisFeature[]; cut: number; dropped: number; failed: number } {
   if (!roads.length) return { features, cut: 0, dropped: 0, failed: 0 };
   const rb = roads.map(multiBox);
   let cut = 0;
@@ -778,6 +789,7 @@ function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeat
       out.push(f);
       continue;
     }
+    onCut(f);
     if (after < SLIVER_M2) {
       dropped++;
       continue;
@@ -789,10 +801,10 @@ function cutByRoads(features: GisFeature[], roads: Multi[]): { features: GisFeat
 }
 
 /** Holes of the union that are gaps go to the polygon sharing the longest edge with them. */
-function fillGaps(features: GisFeature[], keepOut: Multi[] = []): { features: GisFeature[]; filled: number; failed: boolean } {
+function fillGaps(features: GisFeature[], keepOut: Multi[] = [], cls = ''): { features: GisFeature[]; filled: number; failed: boolean } {
   const whole = union(features.map(geomOf));
   if (!whole) return { features, filled: 0, failed: true };
-  const holes = whole.flatMap((p) => p.slice(1)).filter((h) => isGap(h) && !underRoad(h, keepOut));
+  const holes = whole.flatMap((p) => p.slice(1)).filter((h) => isGap(h, cls) && !underRoad(h, keepOut));
   if (!holes.length) return { features, filled: 0, failed: false };
   const geoms = features.map(geomOf);
   const edges = holes.length ? edgeIndex(geoms) : null!;
@@ -885,29 +897,62 @@ function absorbSlivers(features: GisFeature[]): { features: GisFeature[]; merged
   if (!targets.length) return { features, merged: 0, dropped: 0 };
   const geoms = features.map((f) => geomOf(f).slice());
   const remove = new Map<number, Set<number>>();
-  const add = new Map<number, Poly[]>();
-  let merged = 0;
   let dropped = 0;
+  const moves: { owner: number; part: number; to: number }[] = [];
   for (const t of targets) {
-    const p = geoms[t.owner][t.part];
-    if (t.to < 0 && polyArea(p) >= TINY_M2) continue;
+    if (t.to < 0 && polyArea(geoms[t.owner][t.part]) >= TINY_M2) continue;
     (remove.get(t.owner) ?? remove.set(t.owner, new Set()).get(t.owner)!).add(t.part);
     if (t.to < 0) dropped++;
-    else {
-      (add.get(t.to) ?? add.set(t.to, []).get(t.to)!).push(p);
-      merged++;
+    else moves.push(t);
+  }
+  // The neighbour can be a sliver that is itself on its way out (two strips side by side, each the other's longest
+  // edge): both used to vanish (Hàm Giang: 2 143 m² of road surface). The strip then goes where its neighbour goes; when
+  // that leads round in a circle, the biggest of the circle stays and takes the others.
+  const gone = (i: number) => (remove.get(i)?.size ?? 0) >= geoms[i].length;
+  const next = new Map<number, number>();
+  for (const t of moves) if (gone(t.owner) && (!next.has(t.owner) || polyArea(geoms[t.owner][t.part]) > polyArea(geoms[t.owner][next.get(t.owner)!]))) next.set(t.owner, t.part);
+  const toOf = new Map(moves.map((t) => [`${t.owner}:${t.part}`, t.to]));
+  const root = (i: number): number => {
+    const path: number[] = [];
+    while (gone(i) && next.has(i)) {
+      const at = path.indexOf(i);
+      if (at >= 0) {
+        const stay = path.slice(at).reduce((a, b) => (multiArea(geoms[b]) > multiArea(geoms[a]) ? b : a));
+        remove.delete(stay);
+        return stay;
+      }
+      path.push(i);
+      i = toOf.get(`${i}:${next.get(i)}`)!;
     }
+    return i;
+  };
+  const add = new Map<number, { owner: number; part: number }[]>();
+  for (const t of moves) {
+    const to = root(t.to);
+    if (!remove.get(t.owner)?.has(t.part) || to === t.owner || gone(to)) continue;
+    (add.get(to) ?? add.set(to, []).get(to)!).push(t);
+  }
+  // Only what is really taken over leaves its owner: a union that cannot be computed gives the pieces back.
+  let merged = 0;
+  const taken = new Map<number, Set<number>>();
+  for (const t of targets) if (t.to < 0 && remove.get(t.owner)?.has(t.part)) (taken.get(t.owner) ?? taken.set(t.owner, new Set()).get(t.owner)!).add(t.part);
+  const grown = new Map<number, Multi>();
+  for (const [to, plus] of add) {
+    // (A piece of `to` that goes elsewhere is taken out below, when it has found its place.)
+    const own = geoms[to].filter((_, q) => !remove.get(to)?.has(q));
+    const u = own.length ? attempt('union', own, plus.map((t) => [geoms[t.owner][t.part]])) : null;
+    if (!u) continue;
+    grown.set(to, cleanMulti(u));
+    merged += plus.length;
+    for (const t of plus) (taken.get(t.owner) ?? taken.set(t.owner, new Set()).get(t.owner)!).add(t.part);
   }
   const out: GisFeature[] = [];
   features.forEach((f, i) => {
-    const rm = remove.get(i);
-    const plus = add.get(i);
-    if (!rm && !plus) return void out.push(f);
-    let m = geoms[i].filter((_, q) => !rm?.has(q));
-    if (plus && m.length) {
-      const u = attempt('union', m, plus.map((x) => [x]));
-      if (u) m = cleanMulti(u);
-    }
+    const rm = taken.get(i);
+    const big = grown.get(i);
+    if (!rm && !big) return void out.push(f);
+    // Pieces marked to leave but not taken by anyone stay with their owner.
+    const m = big ? [...big, ...geoms[i].filter((_, q) => remove.get(i)?.has(q) && !rm?.has(q))] : geoms[i].filter((_, q) => !rm!.has(q));
     if (m.length) out.push({ ...f, geometry: { type: 'MultiPolygon', coordinates: m } });
   });
   return { features: out, merged, dropped };
@@ -1322,7 +1367,8 @@ function uncovered(lines: Line[], others: (box: Box) => Seg[], minPiece = MIN_PI
 }
 
 /** Lines of the same phanLoai lying on each other: the longest keeps the shared stretch, the others lose it. */
-function dedupeLines(features: GisFeature[]): { features: GisFeature[]; trimmed: number; dropped: number } {
+/** `from`: the position in `features` of each line kept; `onCut`: called with those cut or dropped. */
+function dedupeLines(features: GisFeature[], onCut: (i: number) => void = () => {}): { features: GisFeature[]; from: number[]; trimmed: number; dropped: number } {
   const len = features.map((f) => linesOf(f).reduce((t, l) => t + lineLength(l), 0));
   const box = linesBox(features.flatMap(linesOf));
   const indexes = new Map<string, SegIndex>();
@@ -1342,6 +1388,7 @@ function dedupeLines(features: GisFeature[]): { features: GisFeature[]; trimmed:
     // crossings) lying on nothing is not a duplicate.
     const after = uncovered(lines, near, 0).reduce((t, l) => t + lineLength(l), 0);
     const rest = before - after > LINE_TOL ? uncovered(lines, near) : lines;
+    if (rest !== lines) onCut(i);
     if (!rest.length) {
       dropped++;
       continue;
@@ -1354,12 +1401,14 @@ function dedupeLines(features: GisFeature[]): { features: GisFeature[]; trimmed:
     kept.forEach((l, part) => l.forEach((p, k) => k && idx!.add({ a: l[k - 1], b: p, owner: i, part, k })));
   }
   const out: GisFeature[] = [];
+  const from: number[] = [];
   features.forEach((f, i) => {
     const ls = result.get(i);
     if (!ls) return;
+    from.push(i);
     out.push(ls === linesOf(f) ? f : { ...f, geometry: { type: 'MultiLineString', coordinates: ls } });
   });
-  return { features: out, trimmed, dropped };
+  return { features: out, from, trimmed, dropped };
 }
 
 /** Line ends stopping short of (≤ `tol`: 1 m, 2 m for the networks) or running just past a line of the class are put on it. */
@@ -1573,7 +1622,10 @@ function nearestOn(l: Line, p: Pt): { d: number; k: number; at: Pt } {
  * side 8–13 cm apart). Joined end to end: the first is cut where the end of the second lies beside it, and that end is
  * put there. snapEnds leaves such ends alone (pulled sideways onto each other they would creep on every run).
  */
-function joinSideBySide(features: GisFeature[], tol: number): { features: GisFeature[]; joined: number } {
+const MAX_SIDE_OVERLAP_M = 15;
+/** Pipes and cables of two kinds never become one line; a "Tim đường" does run on into a "Đường tỉnh". */
+const KIND_NETWORK = /^MangLuoi(?!GiaoThong)/i;
+function joinSideBySide(features: GisFeature[], tol: number, sameKind = false): { features: GisFeature[]; joined: number } {
   const lines = features.map((f) => linesOf(f).map((l) => l.map((p) => p.slice())));
   const all = lines.flat();
   if (all.length < 2) return { features, joined: 0 };
@@ -1600,6 +1652,7 @@ function joinSideBySide(features: GisFeature[], tol: number): { features: GisFea
           if (toSegment(e, s.a, s.b).d > tol || sinOf(prev, e, s.a, s.b) >= 0.17) continue;
           const m = lines[s.owner][s.part];
           if (m.length < 2 || dist(m[0], m[m.length - 1]) <= ON_LINE_M) continue;
+          if (sameKind && features[owner].phanLoai !== features[s.owner].phanLoai) continue;
           for (const fStart of [true, false]) {
             if (done.has(`${s.owner}:${s.part}:${fStart}`)) continue;
             const f = fStart ? m[0] : m[m.length - 1];
@@ -1614,6 +1667,10 @@ function joinSideBySide(features: GisFeature[], tol: number): { features: GisFea
             // this one, along this line. Two lines side by side the whole way (both ends level) are two lines.
             if ((e[0] - prev[0]) * (f[0] - fn[0]) + (e[1] - prev[1]) * (f[1] - fn[1]) >= 0) continue;
             if (dist(r.at, e) <= ON_LINE_M) continue;
+            // An overlap is a slip of a few metres (at most 7 m on the real dossiers); two pipes beside each other for
+            // hundreds of metres are two pipes, and joining them would cut that length off one.
+            const over = atStart ? lineLength([...l.slice(0, r.k), r.at]) : lineLength([r.at, ...l.slice(r.k)]);
+            if (over > MAX_SIDE_OVERLAP_M || over > 0.5 * Math.min(lineLength(l), lineLength(m))) continue;
             if (!best || r.d < best.d) best = { o: s.owner, q: s.part, fStart, P: r.at, k: r.k, d: r.d };
           }
         }
@@ -1729,6 +1786,8 @@ export interface TopologyStats {
   boundaryCopies: number;
   /** polygon-clipping calls that failed even on the grid and piece by piece: the polygons concerned are left as they were. */
   failed: number;
+  /** Classes too big for the slow steps: left as they were. */
+  tooBig: { cls: string; count: number }[];
   /** Classes whose gaps could not be looked for. */
   gapsSkipped: string[];
   /** Line ends running side by side joined end to end. */
@@ -1789,7 +1848,7 @@ export function planningArea(classes: readonly TopologyClass[], boundary: Vec2[]
 
 /** Makes the classes right as written above (in place); returns what was done. `area0` (if given) is the planning area. */
 export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, area0?: Multi | null, choose?: TwinChoice): TopologyStats {
-  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0, roadLand: 0, roadLandM2: 0, roadLandFailed: [], twins: [] };
+  const st: TopologyStats = { invalid: 0, clipped: 0, outside: 0, overlapsCut: 0, overlapsDropped: 0, gaps: 0, linesTrimmed: 0, linesDropped: 0, snapped: 0, cutBack: 0, boundaryCopies: 0, failed: 0, tooBig: [], gapsSkipped: [], joined: 0, crossingsSplit: 0, slivers: 0, partsSplit: 0, jags: 0, landRoadCut: 0, landRoadDropped: 0, roadCopies: 0, roadLand: 0, roadLandM2: 0, roadLandFailed: [], twins: [] };
   // `area0`: the planning area as a whole (parts, holes) — the one the check after writing measures with.
   const ranh = area0 !== undefined ? area0 : planningArea(classes, boundary);
   const area = ranh ? new Area(ranh) : null;
@@ -1804,6 +1863,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
   const order = classes.slice().sort((a, b) => Number(ROAD_AREA_CLASS.test(b.cls)) - Number(ROAD_AREA_CLASS.test(a.cls)));
   for (const c of order) {
     const isRanh = BOUNDARY_CLASSES.test(c.cls);
+    if (c.features.length > (c.geom === 'A' ? MAX_UNION : c.geom === 'L' ? MAX_LINES : Infinity)) st.tooBig.push({ cls: c.cls, count: c.features.length });
     if (c.geom === 'A') {
       let fs: GisFeature[] = [];
       for (const f of c.features) {
@@ -1864,7 +1924,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
           // (In the first round only: what is kept has cut the other away.)
           const twins = round ? [] : coincidentAreas(fs, choose && ((a, b) => choose(c.cls, a, b)));
           for (const t of twins) st.twins.push({ ...t, cls: c.cls });
-          const r = cutOverlaps(fs, undefined, twins);
+          const r = cutOverlaps(fs, undefined, twins, c.cls);
           fs = r.features;
           // A twin gone altogether is one more source of the one kept: removed on the map, it does not come up in its place.
           if (twins.length) {
@@ -1877,7 +1937,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
           changed += r.cut + r.dropped;
         }
         if (fs.length && fs.length <= MAX_UNION) {
-          const r = fillGaps(fs, roads);
+          const r = fillGaps(fs, roads, c.cls);
           fs = r.features;
           st.gaps += r.filled;
           changed += r.filled;
@@ -1919,7 +1979,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
           }
         if (ig.changed && !isRanh && ig.features.length > 1 && ig.features.length <= MAX_CUT) {
           // Vertices moved up to 5 cm can make two parcels overlap a little: cut again, the moved ones only.
-          const r = cutOverlaps(ig.features, moved);
+          const r = cutOverlaps(ig.features, moved, [], c.cls);
           fs = r.features;
           st.overlapsCut += r.cut;
           st.failed += r.failed;
@@ -1938,7 +1998,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         }
         // On the grid a hairline crack can close and leave a gap that was open to the outside before.
         if (!isRanh && fs.length && fs.length <= MAX_UNION) {
-          const r = fillGaps(fs, roads);
+          const r = fillGaps(fs, roads, c.cls);
           if (r.filled) {
             st.gaps += r.filled;
             changed += r.filled;
@@ -1959,10 +2019,15 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         };
         tail = separateIslands(tail).features;
         split();
-        const sv = absorbSlivers(tail);
-        st.slivers += sv.merged + sv.dropped;
-        tail = sv.features;
-        split();
+        // Strips merged one after the other can still be a strip (Hàm Giang: a net of ditches, 700 → 4 978 m² in five
+        // rounds): until nothing merges any more.
+        for (let round = 0; round < 12; round++) {
+          const sv = absorbSlivers(tail);
+          if (!sv.merged && !sv.dropped) break;
+          st.slivers += sv.merged + sv.dropped;
+          tail = sv.features;
+          split();
+        }
         if (tail !== fs) {
           const kept = new Set(fs);
           fs = tail.map((f) => (kept.has(f) ? f : onGridAll([f])[0])).filter((f) => geomOf(f).length);
@@ -1999,7 +2064,7 @@ export function fixTopology(classes: TopologyClass[], boundary: Vec2[] | null, a
         fs = d.features;
         st.linesTrimmed += d.trimmed;
         st.linesDropped += d.dropped;
-        const jn = joinSideBySide(fs, tol);
+        const jn = joinSideBySide(fs, tol, KIND_NETWORK.test(c.cls));
         fs = jn.features;
         st.joined += jn.joined;
         const s = snapEnds(fs, isRanh ? null : area, tol);
@@ -2059,11 +2124,20 @@ export function twinGroups<T extends TwinPair & { cls: string }>(twins: readonly
 const kindName = (k: string) => (k ? `"${k}"` : 'vùng chưa ghi phanLoai');
 /** `idOf`: the OBJECTID of a feature, when it has one. */
 export function twinNotes(twins: readonly (TwinPair & { cls: string })[], idOf?: (f: GisFeature) => unknown): string[] {
-  return twinGroups(twins).map((g) => {
+  // Every pair worth a look has its line; the small ones (a big survey has dozens) share one.
+  const groups = twinGroups(twins);
+  const own = groups.filter((g, i) => i < 8 && (g.m2 >= 1e4 || i < 3));
+  const rest = groups.slice(own.length);
+  const lines = own.map((g) => {
     const ids = idOf ? g.pairs.map((p) => [idOf(p.keep), idOf(p.drop)]).filter(([a, b]) => a != null && b != null) : [];
     const ha = (g.m2 / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 2 });
     return `${g.cls}: ${g.regions} chỗ có hai vùng trùng khít khác loại (${ha} ha) — giữ ${kindName(g.keep)}, bỏ ${kindName(g.drop)}${ids.length ? ` (OBJECTID giữ/bỏ: ${ids.slice(0, 5).map(([a, b]) => `${a}/${b}`).join(', ')}${ids.length > 5 ? '…' : ''})` : ''}`;
   });
+  if (rest.length)
+    lines.push(
+      `… và ${rest.reduce((t, g) => t + g.regions, 0)} chỗ trùng khít khác loại nhỏ hơn (${(rest.reduce((t, g) => t + g.m2, 0) / 1e4).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} ha, ${rest.length} cặp loại)`,
+    );
+  return lines;
 }
 
 /** One line per kind of change, for the export notes. */
@@ -2071,6 +2145,7 @@ export function topologyNotes(s: TopologyStats, idOf?: (f: GisFeature) => unknow
   const n: string[] = [];
   if (s.boundaryCopies) n.push(`Bỏ ${s.boundaryCopies} vùng trùng ranh quy hoạch (đường ranh vẽ trên layer đất / lớp khác, không phải một thửa)`);
   if (s.failed) n.push(`${s.failed} phép cắt/khoét không tính được (đường biên quá sát nhau) — các vùng đó giữ nguyên, kiểm tra bằng scripts/gdb-topology.py`);
+  for (const b of s.tooBig) n.push(`${b.cls}: ${b.count.toLocaleString('vi-VN')} đối tượng, quá lớn nên CHƯA sửa chồng nhau / khe hở / đường trùng — kiểm tra lớp này bằng ArcGIS hoặc QGIS`);
   if (s.gapsSkipped.length) n.push(`Không tìm được khe hở của ${s.gapsSkipped.join(', ')} (phép hợp vùng không tính được)`);
   if (s.invalid) n.push(`Sửa ${s.invalid} vùng tự cắt / vòng tự chạm thành vùng hợp lệ`);
   if (s.clipped || s.outside) n.push(`Cắt theo ranh quy hoạch: ${s.clipped} đối tượng vắt qua ranh bị cắt, ${s.outside} đối tượng nằm ngoài ranh bị bỏ`);
@@ -2130,12 +2205,118 @@ export interface TopologyAudit {
   boundaryDiffM2?: number;
   /** The union of the class could not be computed: overlaps and gaps not checked. */
   failed: boolean;
+  /** What hosoquyhoach.gis.vn still lists although the fix leaves it on purpose: to be looked at by hand. */
+  left?: ManualFindings;
+  /** Too many features for the check: how many (overlaps, gaps, duplicates and ends not looked at). */
+  unchecked?: number;
+  /** Where the findings are, per kind (the first MAX_SPOTS of each). */
+  spots?: Partial<Record<SpotKind, Spot[]>>;
+}
+
+export type SpotKind = 'overlaps' | 'gaps' | 'outside' | 'duplicateLines' | 'shortEnds' | 'crossings' | 'slivers' | 'multipart' | 'jags' | 'landOverRoad' | 'areaMismatch' | 'left';
+/** One place: the features (positions in the class' `features`; auditGdbs turns them into OBJECTIDs) and the point
+ *  (metres of the class; auditGdbs: lng/lat). */
+export interface Spot {
+  f: number[];
+  at?: Pt;
+}
+const MAX_SPOTS = 200;
+
+/**
+ * Measured as hosoquyhoach.gis.vn does, without the exceptions the fix makes to protect shapes (a corner shared by two
+ * parcels, the strokes of a symbol): so "clean" is never said of a class the portal will still list.
+ */
+export interface ManualFindings {
+  /** Features with two vertices < 1 cm apart, or a broken corner with an edge under 5 cm. */
+  shortEdges: number;
+  /** Thin strips / pieces under 0,5 m² with no neighbour to join. */
+  slivers: number;
+  /** Networks: free ends 1 cm – 2 m from another line; `strokes` of them on lines under 10 m (a symbol, most often). */
+  openEnds: number;
+  strokes: number;
+}
+const CORNER_COS = Math.cos((20 * Math.PI) / 180);
+const STROKE_M = 10;
+
+/** An edge under 1 cm, or under 5 cm with a corner (> 20°) at one end — a finely drawn curve has none. */
+function hasShortEdge(pts: Pt[], closed: boolean): boolean {
+  const m = closed ? pts.length - 1 : pts.length;
+  const at = (i: number): Pt | null => (closed ? pts[(i + m) % m] : (pts[i] ?? null));
+  const corner = (a: Pt | null, b: Pt | null, c: Pt | null) => {
+    if (!a || !b || !c) return false;
+    const u = [b[0] - a[0], b[1] - a[1]];
+    const v = [c[0] - b[0], c[1] - b[1]];
+    const l = Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]);
+    return l > 0 && (u[0] * v[0] + u[1] * v[1]) / l < CORNER_COS;
+  };
+  for (let i = 0; i < (closed ? m : m - 1); i++) {
+    const [a, b] = [at(i)!, at(i + 1)!];
+    const e = dist(a, b);
+    if (e >= SHORT_EDGE_M) continue;
+    if (e < DUP_VERTEX_M || corner(at(i - 1), a, b) || corner(a, b, at(i + 2))) return true;
+  }
+  return false;
+}
+
+function manualFindings(c: TopologyClass, a: TopologyAudit, spot: (f: GisFeature, at?: Pt) => void = () => {}): ManualFindings | undefined {
+  const r: ManualFindings = { shortEdges: 0, slivers: 0, openEnds: 0, strokes: 0 };
+  if (c.geom === 'A') {
+    for (const f of c.features) {
+      if (f.geometry.type !== 'MultiPolygon') continue;
+      const m = geomOf(f);
+      const short = m.some((p) => p.some((ring) => hasShortEdge(ring, true)));
+      if (short) r.shortEdges++;
+      const thin = BOUNDARY_CLASSES.test(c.cls) ? 0 : m.filter(isSliver).length;
+      r.slivers += thin;
+      if (short || thin) spot(f);
+    }
+    r.slivers = Math.max(0, r.slivers - a.slivers);
+  } else if (c.geom === 'L') {
+    const lines = c.features.map((f) => (f.geometry.type === 'MultiLineString' ? linesOf(f) : []));
+    lines.forEach((ls, i) => {
+      if (!ls.some((l) => hasShortEdge(l, false))) return;
+      r.shortEdges++;
+      spot(c.features[i]);
+    });
+    const all = lines.flat();
+    const from = lines.flatMap((ls, i) => ls.map(() => i));
+    if (NETWORK_CLASSES.test(c.cls) && all.length > 1 && all.length <= MAX_LINES) {
+      const index = new SegIndex(cellFor(linesBox(all), all.reduce((t, l) => t + l.length, 0) / 4));
+      all.forEach((l, owner) => l.forEach((p, k) => k && index.add({ a: l[k - 1], b: p, owner, part: 0, k })));
+      all.forEach((l, owner) => {
+        if (l.length < 2 || dist(l[0], l[l.length - 1]) <= ON_LINE_M) return;
+        for (const p of [l[0], l[l.length - 1]]) {
+          let near = Infinity;
+          for (const s of index.near([p[0], p[1], p[0], p[1]], NETWORK_SNAP_M)) if (s.owner !== owner) near = Math.min(near, toSegment(p, s.a, s.b).d);
+          if (near <= ON_LINE_M || near > NETWORK_SNAP_M) continue;
+          r.openEnds++;
+          spot(c.features[from[owner]], p);
+          if (lineLength(l) < STROKE_M) r.strokes++;
+        }
+      });
+      const fixed = Math.min(r.openEnds, a.shortEnds);
+      r.openEnds -= fixed;
+      r.strokes = Math.min(r.strokes, r.openEnds);
+    }
+  }
+  return r.shortEdges || r.slivers || r.openEnds ? r : undefined;
+}
+
+export function manualText(m: ManualFindings): string {
+  return [
+    m.openEnds && `${n(m.openEnds)} đầu đường hở ≤ 2 m${m.strokes >= 0.5 * m.openEnds ? ` (${n(m.strokes)} ở nét ngắn < ${STROKE_M} m — có thể là ký hiệu ghép nhầm vào lớp này, xem lại bảng ghép)` : ''}`,
+    m.slivers && `${n(m.slivers)} dải mảnh đứng riêng`,
+    m.shortEdges && `${n(m.shortEdges)} đối tượng có cạnh < 5 cm hoặc đỉnh trùng`,
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 const OVERLAP_M2 = 1;
 /** Overlaps the check after writing reports: hosoquyhoach.gis.vn lists same-class overlaps from ~0,1 m² (the fix leaves
  *  none above the storage grid's rounding, ~0,01 m²). */
 const AUDIT_OVERLAP_M2 = 0.05;
+const SMALL_OVERLAP_M2 = 100;
 
 /** Pairs of areas overlapping by more than 1 m² (only looked for when the class' areas add up to more than its union). */
 /**
@@ -2158,7 +2339,7 @@ function mayOverlap(a: { m: Multi; area: () => Area }, b: { m: Multi; area: () =
   return inside(a, ba) || inside(b, a.area());
 }
 
-function overlapPairs(fs: GisFeature[]): { pairs: number; m2: number } {
+function overlapPairs(fs: GisFeature[], cls: string, onPair: (a: number, b: number, at?: Pt) => void = () => {}): { pairs: number; m2: number } {
   const items = fs.map((f) => {
     const m = geomOf(f);
     let area: Area | null = null;
@@ -2176,15 +2357,24 @@ function overlapPairs(fs: GisFeature[]): { pairs: number; m2: number } {
       if (!boxesMeet(o.box, it.box) || !mayOverlap(it, o)) continue;
       const r = attempt('intersection', it.m, [o.m]);
       const a = r ? multiArea(r) : 0;
-      if (a > AUDIT_OVERLAP_M2) {
+      if (a > AUDIT_OVERLAP_M2 && !nestedRegions(cls, { m: it.m, area: multiArea(it.m) }, { m: o.m, area: multiArea(o.m) })) {
         pairs++;
         m2 += a;
+        // The point only for a small overlap: a big one is seen from the smaller area.
+        onPair(i, s.owner, a < SMALL_OVERLAP_M2 ? r![0][0][0] : undefined);
       }
     }
     index.add({ a: [it.box[0], it.box[1]], b: [it.box[2], it.box[3]], owner: i, part: 0, k: 0 });
     index.add({ a: [it.box[0], it.box[3]], b: [it.box[2], it.box[1]], owner: i, part: 0, k: 1 });
   });
   return { pairs, m2 };
+}
+
+/** Each removable vertex once, with a feature it belongs to. */
+function jagSpots(fs: GisFeature[], keys: Set<string>, paths: (f: GisFeature) => Line[], onSpot: (f: GisFeature, at: Pt) => void) {
+  if (!keys.size) return;
+  const left = new Set(keys);
+  for (const f of fs) for (const l of paths(f)) for (const p of l) if (left.delete(vkey(p))) onSpot(f, p);
 }
 
 /**
@@ -2203,6 +2393,11 @@ export function auditTopology(classes: readonly TopologyClass[], boundary: Multi
     const t0 = Date.now();
     const isRanh = BOUNDARY_CLASSES.test(c.cls);
     const a: TopologyAudit = { cls: c.cls, overlaps: 0, overlapM2: 0, gaps: 0, outside: 0, duplicateLines: 0, shortEnds: 0, crossings: 0, slivers: 0, multipart: 0, jags: 0, failed: false };
+    const position = new Map(c.features.map((f, i) => [f, i]));
+    const spot = (kind: SpotKind, fs: GisFeature[], at?: Pt) => {
+      const list = ((a.spots ??= {})[kind] ??= []);
+      if (list.length < MAX_SPOTS) list.push({ f: fs.map((f) => position.get(f)).filter((i): i is number => i !== undefined), ...(at ? { at } : {}) });
+    };
     if (c.geom === 'A') {
       const fs = c.features.filter((f) => f.geometry.type === 'MultiPolygon');
       if (area && !isRanh)
@@ -2212,33 +2407,49 @@ export function auditTopology(classes: readonly TopologyClass[], boundary: Multi
           // A piece beyond the boundary, not the hairlines left along it by the storage grid's rounding (0,05 mm wide
           // along a 60 km boundary is several m² in all).
           const d = attempt('difference', m, [area.multi]);
-          if (d && d.some((p) => polyArea(p) > OVERLAP_M2 && (2 * polyArea(p)) / ringLength(p[0]) >= XY_TOLERANCE)) a.outside++;
+          if (d && d.some((p) => polyArea(p) > OVERLAP_M2 && (2 * polyArea(p)) / ringLength(p[0]) >= XY_TOLERANCE)) {
+            a.outside++;
+            spot('outside', [f]);
+          }
         }
       if (!isRanh && fs.length && fs.length <= MAX_UNION) {
         const whole = union(fs.map(geomOf));
         const excess = whole ? fs.reduce((t, f) => t + multiArea(geomOf(f)), 0) - multiArea(whole) : Infinity;
         // (when the union cannot be computed the overlaps are still looked for pair by pair; only the gaps go unchecked)
         if (excess > AUDIT_OVERLAP_M2 && fs.length <= MAX_CUT) {
-          const p = overlapPairs(fs);
+          const p = overlapPairs(fs, c.cls, (i, k, at) => spot('overlaps', [fs[i], fs[k]], at));
           a.overlaps = p.pairs;
           a.overlapM2 = p.m2;
         }
         if (!whole) a.failed = true;
-        else a.gaps = whole.flatMap((p) => p.slice(1)).filter((h) => realGap(h) && isGap(h) && !(LAND_USE_CLASS.test(c.cls) && underRoad(h, roads))).length;
+        else {
+          const holes = whole.flatMap((p) => p.slice(1)).filter((h) => realGap(h) && isGap(h, c.cls) && !(LAND_USE_CLASS.test(c.cls) && underRoad(h, roads)));
+          a.gaps = holes.length;
+          for (const h of holes) spot('gaps', [], h[0]);
+        }
         if (whole && ranh && LAND_USE_CLASS.test(c.cls)) {
           const u = multiArea(ranh) - multiArea(whole);
           if (u > GAP_MAX_M2) a.uncoveredM2 = u;
         }
       }
       if (!isRanh) {
-        a.slivers = sliverTargets(fs).filter((t) => t.to >= 0 || polyArea(geomOf(fs[t.owner])[t.part]) < TINY_M2).length;
+        const thin = sliverTargets(fs).filter((t) => t.to >= 0 || polyArea(geomOf(fs[t.owner])[t.part]) < TINY_M2);
+        a.slivers = thin.length;
+        for (const t of thin) spot('slivers', [fs[t.owner]], geomOf(fs[t.owner])[t.part][0][0]);
         if (LAND_USE_CLASS.test(c.cls) && roads.length) {
-          const r = cutByRoads(fs, roads);
+          const r = cutByRoads(fs, roads, (f) => spot('landOverRoad', [f]));
           a.landOverRoad = r.cut + r.dropped;
         }
-        if (splitsParts(c.cls)) a.multipart = fs.filter((f) => geomOf(f).length > 1).length;
+        if (splitsParts(c.cls))
+          for (const f of fs)
+            if (geomOf(f).length > 1) {
+              a.multipart++;
+              spot('multipart', [f]);
+            }
       }
-      a.jags = removableVertices(fs.flatMap((f) => geomOf(f).flatMap((p) => p.map((r) => ({ pts: r, closed: true }))))).size;
+      const jags = removableVertices(fs.flatMap((f) => geomOf(f).flatMap((p) => p.map((r) => ({ pts: r, closed: true })))));
+      a.jags = jags.size;
+      jagSpots(fs, jags, (f) => geomOf(f).flat(), (f, at) => spot('jags', [f], at));
     } else if (c.geom === 'L') {
       const fs = c.features.filter((f) => f.geometry.type === 'MultiLineString');
       if (area && !isRanh)
@@ -2246,23 +2457,52 @@ export function auditTopology(classes: readonly TopologyClass[], boundary: Multi
           const ls = linesOf(f);
           const before = ls.reduce((t, l) => t + lineLength(l), 0);
           const after = clipLines(ls, area).reduce((t, l) => t + lineLength(l), 0);
-          if (before - after > MIN_PIECE_M) a.outside++;
+          if (before - after > MIN_PIECE_M) {
+            a.outside++;
+            spot('outside', [f]);
+          }
         }
       if (fs.length > 1 && fs.length <= MAX_LINES) {
         const tol = snapTolerance(c.cls);
-        const d = dedupeLines(fs);
+        const d = dedupeLines(fs, (i) => spot('duplicateLines', [fs[i]]));
         a.duplicateLines = d.trimmed + d.dropped;
-        const jn = joinSideBySide(d.features, tol);
+        const jn = joinSideBySide(d.features, tol, KIND_NETWORK.test(c.cls));
         const s = snapEnds(jn.features, isRanh ? null : area, tol);
+        // The ends these two steps moved, where they are now.
+        s.features.forEach((f, i) => {
+          const [was, now] = [linesOf(d.features[i]), linesOf(f)];
+          if (f === d.features[i] || was.length !== now.length) return;
+          was.forEach((l, k) => {
+            for (const j of [0, -1]) if (dist(l.at(j)!, now[k].at(j)!) > 1e-6) spot('shortEnds', [fs[d.from[i]]], l.at(j)!);
+          });
+        });
         a.shortEnds = jn.joined * 2 + s.snapped + s.cutBack;
-        if (PLANAR_CLASSES.test(c.cls)) a.crossings = [...lineCrossings(fs).values()].reduce((t, v) => t + v.length, 0) / 2;
+        if (PLANAR_CLASSES.test(c.cls)) {
+          const seen = new Set<string>();
+          for (const [i, v] of lineCrossings(fs))
+            for (const x of v) {
+              const k = `${Math.round(x.p[0] / 0.05)},${Math.round(x.p[1] / 0.05)}`;
+              if (seen.has(k)) continue;
+              seen.add(k);
+              spot('crossings', [fs[i]], x.p);
+            }
+          a.crossings = seen.size;
+        }
       }
-      a.jags = removableVertices(fs.flatMap((f) => linesOf(f).map((l) => ({ pts: l, closed: false })))).size;
+      const jags = removableVertices(fs.flatMap((f) => linesOf(f).map((l) => ({ pts: l, closed: false }))));
+      a.jags = jags.size;
+      jagSpots(fs, jags, linesOf, (f, at) => spot('jags', [f], at));
     } else if (c.geom === 'P' && area && !isRanh) {
-      a.outside = c.features.filter((f) => f.geometry.type === 'Point' && !area.keeps(f.geometry.coordinates)).length;
+      for (const f of c.features)
+        if (f.geometry.type === 'Point' && !area.keeps(f.geometry.coordinates)) {
+          a.outside++;
+          spot('outside', [f]);
+        }
     }
     onClass?.(c.cls, Date.now() - t0);
-    if (fixable(a) || a.uncoveredM2) out.push(a);
+    if (c.features.length > (c.geom === 'A' ? MAX_UNION : c.geom === 'L' ? MAX_LINES : Infinity)) a.unchecked = c.features.length;
+    a.left = manualFindings(c, a, (f, at) => spot('left', [f], at));
+    if (fixable(a) || a.left || a.uncoveredM2 || a.unchecked) out.push(a);
   }
   return out;
 }
@@ -2276,6 +2516,11 @@ export const fixable = (a: TopologyAudit) =>
 
 export function auditNote(db: string, all: TopologyAudit[]): string {
   const found = all.filter(fixable);
+  const big = all.filter((a) => a.unchecked);
+  const skipped = big.length ? ` CHƯA kiểm hết vì lớp quá lớn: ${big.map((a) => `${a.cls} (${n(a.unchecked!)} đối tượng)`).join(', ')}.` : '';
+  const left = all.filter((a) => a.left);
+  const byHand = left.length ? ` Cần xem tay (cổng hosoquyhoach.gis.vn có thể vẫn báo): ${left.map((a) => `${a.cls} ${manualText(a.left!)}`).join('; ')}.` : '';
+  if (!found.length && (big.length || byHand)) return `${db}: kiểm topology sau khi ghi — các lớp đã kiểm không còn lỗi tự sửa được.${skipped}${byHand}`;
   if (!found.length) return `${db}: kiểm topology sau khi ghi — không còn vùng chồng nhau, khe hở nhỏ, vùng mảnh, đa giác nhiều mảnh, đối tượng ra ngoài ranh, đường trùng, đầu đường hụt/thừa, nút giao chưa tách, đỉnh trùng / răng cưa, lô đất đè mặt đường hay dienTich sai`;
   const parts = found.map((a) => {
     const what = [
@@ -2294,5 +2539,5 @@ export function auditNote(db: string, all: TopologyAudit[]): string {
     ].filter(Boolean);
     return `${a.cls}: ${what.join(', ')}`;
   });
-  return `${db}: kiểm topology sau khi ghi còn — ${parts.join('; ')}`;
+  return `${db}: kiểm topology sau khi ghi còn — ${parts.join('; ')}${skipped || byHand ? `.${skipped}${byHand}` : ''}`;
 }

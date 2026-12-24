@@ -161,16 +161,19 @@ function loadSketches(): SketchFeature[] {
   }
 }
 
+/** A folder without a geodatabase was dropped: its drawings are for the other tool. */
+const NO_FILE_IN_FOLDER = 'Không có file mở được trong phần vừa thả. Bản đồ nhận từng file bản vẽ hoặc thư mục .gdb; cả thư mục bản vẽ quy hoạch thì mở ở Bóc tách DWG.';
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
  * `sharedPayload`: set by the short-link page /s/<id> — the stored map's payload (as in `#m=`), or null when the
- * link does not exist. Left undefined on the normal page.
+ * link does not exist. Left undefined on the normal page. `sharedDown`: the store did not answer, the link may exist.
  */
-export default function App({ sharedPayload }: { sharedPayload?: string | null } = {}) {
+export default function App({ sharedPayload, sharedDown }: { sharedPayload?: string | null; sharedDown?: boolean } = {}) {
   const fromShare = openedFromShare() || typeof sharedPayload === 'string';
   const pipelineRef = useRef<CadPipeline | null>(null);
   const transformSeq = useRef(new Map<string, number>());
+  const openFilesRef = useRef<(list: File[]) => Promise<void>>(async () => {});
   const idSeq = useRef(0);
   // Source of truth for async code (state is a render snapshot of it).
   const filesRef = useRef<OpenFile[]>([]);
@@ -703,26 +706,39 @@ export default function App({ sharedPayload }: { sharedPayload?: string | null }
       if (!files?.length) return;
       handoffTaken.current = true;
       clearMapHandoff();
-      void (async () => {
-        const [first, ...rest] = files;
-        await handleFile(first, { replace: true });
-        for (const f of rest) {
-          if (filesRef.current[0]?.status === 'error') break;
-          go('map');
-          await handleFile(f);
-        }
-      })();
+      void openFilesRef.current(files);
     });
     return () => clearTimeout(t);
   }, [handleFile, go]);
 
+  /** Files opened from the first screen: the first one replaces what is there, the others are laid over it. */
+  const openFiles = async (list: File[]) => {
+    if (!list.length) return setGlobalError(NO_FILE_IN_FOLDER);
+    const [first, ...rest] = list;
+    await handleFile(first, { replace: true });
+    for (const f of rest) {
+      if (filesRef.current[0]?.status === 'error') break;
+      go('map');
+      await handleFile(f);
+    }
+  };
+  useEffect(() => {
+    openFilesRef.current = openFiles;
+  });
+
   // Shared map links: #m=… holds the whole map (decoded locally, nothing fetched); a short link /s/<id> hands
   // the stored payload in as a prop.
   const sharedPayloadRef = useRef(sharedPayload);
+  const sharedDownRef = useRef(sharedDown);
   useEffect(() => {
     const openShared = async () => {
       const fromProp = sharedPayloadRef.current;
       sharedPayloadRef.current = undefined; // only on first load; later hash changes come from the URL
+      if (fromProp === null && sharedDownRef.current) {
+        // The address stays: loading the page again is the way to try once more.
+        setGlobalError('Máy chủ giữ link chia sẻ đang bận nên chưa mở được bản đồ. Hãy tải lại trang sau ít phút — link vẫn còn dùng được.');
+        return;
+      }
       if (fromProp === null) {
         // (State already started from this device's own map: `fromShare` is false for a missing link.)
         setGlobalError(
@@ -1600,9 +1616,10 @@ export default function App({ sharedPayload }: { sharedPayload?: string | null }
       setDragDepth(0);
       // Folders holding a File Geodatabase arrive zipped (filesFromDrop).
       const list = await filesFromDrop(e.dataTransfer);
-      if (list.length === 0) return;
-      if (stage === 'map') void addFiles(list);
-      else if (!busy) void handleFile(list[0], { replace: true });
+      if (stage !== 'map') {
+        if (!busy) void openFiles(list);
+      } else if (list.length) void addFiles(list);
+      else toast.error(NO_FILE_IN_FOLDER);
     },
   };
 
@@ -1893,7 +1910,7 @@ export default function App({ sharedPayload }: { sharedPayload?: string | null }
     return (
       <div className="relative" {...dropHandlers}>
         <Landing
-          onFile={(f) => void handleFile(f, { replace: true })}
+          onFiles={(list) => void openFiles(list)}
           busy={af?.status === 'parsing'}
           error={stage === 'landing' ? (globalError ?? af?.error ?? null) : null}
           resumeName={rawDoc ? af?.fileName : sketches.length ? mapMeta.title : undefined}

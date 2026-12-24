@@ -3,7 +3,8 @@
 // the name is folded (no accents, lower case, no separators) and matched against ordered rules that depend on
 // the map the layer comes from (its role) and on the geometry kind. Anything not recognised stays unmapped —
 // the user decides in the mapping table, and a saved template (template.ts) wins over these rules.
-import { foldVietnamese } from '@/lib/geo/provinces';
+import { foldText, foldVietnamese } from '@/lib/geo/provinces';
+import { repairVietnamese } from '@/lib/text/repair';
 import { roleById, type RoleId } from './roles';
 import { roadPhanLoai } from './roads';
 import { TT16_SYMBOLS } from './tt16Symbols';
@@ -40,9 +41,14 @@ export interface LayerFacts {
   layerHasPolygons?: boolean;
   /** Share of texts that are numbers ("2,18", "+1.5") — elevations (T rows). */
   numericShare?: number;
+  /** Hatches / closed outlines of the row, and the median of their areas in m². */
+  shapes?: number;
+  medianArea?: number;
+  /** The drawing is a map of the waste water network ("BẢN ĐỒ THOÁT NƯỚC THẢI"): pipes whose layer does not say are waste. */
+  wasteMap?: boolean;
 }
 
-type Theme = 'sdd' | 'ktcq' | 'tkdt' | 'gt' | 'cg' | 'cbkt' | 'tnt' | 'nuoc' | 'dien' | 'ttll' | 'mt' | 'ranh' | 'dh' | 'moc';
+type Theme = 'sdd' | 'ktcq' | 'tkdt' | 'gt' | 'cg' | 'cbkt' | 'tnt' | 'nuoc' | 'dien' | 'ttll' | 'nl' | 'mt' | 'ranh' | 'dh' | 'moc';
 
 const DATASET: Record<Theme, [string, string]> = {
   sdd: ['HienTrangSuDungDat', 'QuyHoachSuDungDat'],
@@ -55,6 +61,7 @@ const DATASET: Record<Theme, [string, string]> = {
   nuoc: ['HienTrangCapNuoc', 'QuyHoachCapNuoc'],
   dien: ['HienTrangCapDien', 'QuyHoachCapDien'],
   ttll: ['HienTrangThongTinLienLac', 'QuyHoachThongTinLienLac'],
+  nl: ['HienTrangNangLuong', 'QuyHoachNangLuong'],
   mt: ['DanhGiaHienTrangMoiTruong', 'GiaiPhapBaoVeMoiTruong'],
   ranh: ['ViTriRanhGioi', 'ViTriRanhGioi'],
   // One database each: the dataset is the same whichever side is asked.
@@ -71,12 +78,40 @@ export function counterpartDatasets(dataset: string, db: string): string[] {
 }
 
 /** Folded layer name without separators: "HTKT_CD_Tuyen 22 kV" → "htktcdtuyen22kv". */
-export const compactName = (s: string) => foldVietnamese(s).replace(/ /g, '');
+export const compactName = (s: string) => foldVietnamese(readable(s)).replace(/ /g, '');
+
+/** A layer named in an old font ("ÑAÁT TROÀNG LUÙA", TCVN3) read as Vietnamese — for matching only: the name itself is the layer's key. */
+const READABLE = new Map<string, string>();
+function readable(s: string): string {
+  if (!/[\u0080-\u00ff]/.test(s)) return s;
+  let r = READABLE.get(s);
+  if (r === undefined) {
+    if (READABLE.size > 20_000) READABLE.clear();
+    READABLE.set(s, (r = repairVietnamese(s)));
+  }
+  return r;
+}
+
+/**
+ * A layer name for the infrastructure rules: `c` = compactName (offices write "CAPNUOC" as often as "CAP NUOC", so the
+ * long words are looked for there), `w` = the same letters with the words kept apart — short words are only looked for
+ * whole, or "ống" is found in "giao thông" and "rãnh" in "ranh giới" — and `s` = as written, in lower case (accents tell
+ * "rãnh" from "ranh").
+ */
+interface LayerName {
+  c: string;
+  w: string;
+  s: string;
+}
+const layerName = (raw: string): LayerName => {
+  const s = readable(raw);
+  return { c: compactName(raw), w: foldText(s), s: s.normalize('NFC').toLowerCase() };
+};
 
 /** Land use categories (QCVN 01:2021/BXD wording) recognised in layer names. Order matters. */
 export const LAND_USE: [RegExp, string][] = [
   [/chuasudung/, 'Đất chưa sử dụng'],
-  [/khudancu|dato\b|^dato|datodothi|olangxom|onongthon|onongthon|datonongthon|ontdato|xdont$|taidinhcu|\bont\b|nhao|dat?o$/, 'Đất ở'],
+  [/khudancu|dato\b|^dato|datodothi|olangxom|onongthon|onongthon|datonongthon|ontdato|xdont$|taidinhcu|\bont\b|nhao(?!ng)|lienke|bietthu|chungcu|dato$/, 'Đất ở'],
   [/tronglua|ruonglua|datlua|lua$/, 'Đất trồng lúa'],
   [/cayhangnam|hangnam|trongtrotkhac/, 'Đất trồng cây hàng năm khác'],
   [/caylaunam|launam|vuon/, 'Đất trồng cây lâu năm'],
@@ -86,16 +121,16 @@ export const LAND_USE: [RegExp, string][] = [
   [/rungsanxuat|rung$/, 'Đất rừng sản xuất'],
   [/lammuoi|muoi$/, 'Đất làm muối'],
   [/nongnghiepkhac/, 'Đất nông nghiệp khác'],
-  [/quocphong|anninh/, 'Đất quốc phòng, an ninh'],
+  [/quocphong|anninh|quansu/, 'Đất quốc phòng, an ninh'],
   [/hanhchinh|truso|coquan/, 'Đất cơ quan, trụ sở'],
-  [/giaoduc|mamnon|tieuhoc|trunghoc|truonghoc|thcs|thpt/, 'Đất giáo dục'],
+  [/giaoduc|daotao|maugiao|nhatre|mamnon|tieuhoc|trunghoc|truonghoc|thcs|thpt/, 'Đất giáo dục'],
   [/yte|tramyte|benhvien/, 'Đất y tế'],
   [/vanhoa|nhavanhoa/, 'Đất văn hóa'],
   [/cayxanhcachly|cachly/, 'Đất cây xanh cách ly'],
   [/tdtt|thethao|theduc/, 'Đất cây xanh, thể dục thể thao'],
   [/cayxanh|congvien|cx$/, 'Đất cây xanh sử dụng công cộng'],
   [/congcong|ctcc/, 'Đất công cộng'],
-  [/tongiao|tinnguong|chua$|dinh$|nhatho/, 'Đất tôn giáo, tín ngưỡng'],
+  [/tongiao|tinnguong|chua$|(^|dat|khu|ngoi|hatch|dinhva|qhdd|qhdh|ht)dinh$|dinhchua|dinhden|dinhlang|nhatho/, 'Đất tôn giáo, tín ngưỡng'],
   [/ditich/, 'Đất di tích, danh thắng'],
   [/nghiatrang|nghiadia|nhatangle/, 'Đất nghĩa trang, nhà tang lễ'],
   [/chatthai|xulyrac|bairac|xuly/, 'Đất xử lý chất thải'],
@@ -106,8 +141,8 @@ export const LAND_USE: [RegExp, string][] = [
   [/thuongmai|dichvu|tmdv|cho$|datcho/, 'Đất thương mại, dịch vụ'],
   [/baitam/, 'Đất bãi tắm'],
   [/htkt|hatangkythuat|daumoi|hatang$/, 'Đất hạ tầng kỹ thuật'],
-  [/matnuoc|songrach|song|rach|kenh|muong|ao$|aoho|thuyloi|ho$/, 'Đất sông, ngòi, kênh, rạch, suối, mặt nước'],
-  [/giaothong|duongnhua|duongbetong|duong|bendo|baido/, 'Đất giao thông'],
+  [/matnuoc|songrach|song|(?<!t)rach|kenh|muong|(^|dat|ho|nuoc|qhdd|qhdh|ht)ao$|aoho(?!i)|thuyloi|(^|dat|ven|long|qhdd|qhdh|ht)ho$|hodieuhoa|hocanhquan|honuoc/, 'Đất sông, ngòi, kênh, rạch, suối, mặt nước'],
+  [/giaothong|duongnhua|duongbetong|(?<!nha|binh|dinh)duong(?!lao|sinh|binh)|bendo|baido/, 'Đất giao thông'],
   [/chucnangkhac|khac$/, 'Đất chức năng khác'],
 ];
 
@@ -174,7 +209,47 @@ export function tt16LandUse(compact: string): string | null {
 }
 
 /** Land use of a layer name: the Thông tư 16 layer names first, then the words of QCVN 01:2021. */
-export const layerLandUse = (compact: string): string | null => tt16LandUse(compact) ?? landUseOf(compact);
+export const layerLandUse = (compact: string): string | null => tt16LandUse(compact) ?? cadastralLandUse(compact) ?? landUseOf(compact);
+
+/** The codes of the cadastral map ("CLN", "DAT_NTS", "QH-ONT"): only when the code is all the name says. */
+const CADASTRAL: [string, string][] = [
+  ['lua|luc|luk|lun', 'Đất trồng lúa'],
+  ['hnk|bhk|nhk', 'Đất trồng cây hàng năm khác'],
+  ['cln|lnc|lnq|lnk', 'Đất trồng cây lâu năm'],
+  ['rsx|rsn|rst', 'Đất rừng sản xuất'],
+  ['rph', 'Đất rừng phòng hộ'],
+  ['rdd', 'Đất rừng đặc dụng'],
+  ['nts|tsl|tsn', 'Đất nuôi trồng thủy sản'],
+  ['lmu', 'Đất làm muối'],
+  ['nkh', 'Đất nông nghiệp khác'],
+  ['ont|odt', 'Đất ở'],
+  ['tsc|dts', 'Đất cơ quan, trụ sở'],
+  ['cqp', 'Đất quốc phòng, an ninh'],
+  ['dvh', 'Đất văn hóa'],
+  ['dyt', 'Đất y tế'],
+  ['dgd', 'Đất giáo dục'],
+  ['dtt', 'Đất cây xanh, thể dục thể thao'],
+  ['dkv', 'Đất cây xanh sử dụng công cộng'],
+  ['dsh|dxh|dkh|dng|dsk', 'Đất công cộng'],
+  ['skk|skn|skt|skc', 'Đất công nghiệp, tiểu thủ công nghiệp'],
+  ['sks|skx', 'Đất khoáng sản, vật liệu xây dựng'],
+  ['tmd|dch', 'Đất thương mại, dịch vụ'],
+  ['dgt', 'Đất giao thông'],
+  ['dnl|dbv|dct', 'Đất hạ tầng kỹ thuật'],
+  ['dra', 'Đất xử lý chất thải'],
+  ['ddt|ddl', 'Đất di tích, danh thắng'],
+  ['ntd', 'Đất nghĩa trang, nhà tang lễ'],
+  ['dtl|mnc', 'Đất sông, ngòi, kênh, rạch, suối, mặt nước'],
+  ['bcs|dcs|ncs|csd', 'Đất chưa sử dụng'],
+];
+const CADASTRAL_NAME = new RegExp(`^(?:qhdd|qhdh|hkqh|qh|ht|hk|ntm|hatch|loai)?(?:dat)?(?:(?:nn|pnn|kxd|xd|dd)(?=\\w{3}$))?(${CADASTRAL.map(([c]) => c).join('|')})$`);
+/** Codes that are also words ("SON", "TON", "CAN"): with "đất" in front only. */
+const CADASTRAL_WORDS: Record<string, string> = { datson: 'Đất sông, ngòi, kênh, rạch, suối, mặt nước', datton: 'Đất tôn giáo, tín ngưỡng', dattin: 'Đất tôn giáo, tín ngưỡng', datcan: 'Đất quốc phòng, an ninh' };
+export function cadastralLandUse(compact: string): string | null {
+  const code = CADASTRAL_NAME.exec(compact)?.[1];
+  if (code) return CADASTRAL.find(([c]) => c.split('|').includes(code))![1];
+  return CADASTRAL_WORDS[compact.replace(/^(qhdd|qhdh|qh|ht)/, '')] ?? null;
+}
 
 export function landUseOf(compact: string): string | null {
   for (const [re, label] of LAND_USE) if (re.test(compact)) return label;
@@ -194,6 +269,9 @@ export function prettyLayer(name: string): string {
 
 const kv = (c: string) => /(\d{2,3})kv/.exec(c)?.[1] ?? (/(500|220|110|35|22)$/.exec(c)?.[1] || null);
 
+/** Layers with no meaning of their own: what is drawn on them is told by its colour or shape alone. */
+export const isNeutralLayer = (compact: string) => /^(\d{1,3}|defpoints|text\w*|layer\d*|level\d*)$/.test(compact);
+
 /** Layers that never carry GIS data: annotation, dimensions, frames, legend, viewports. */
 const NEVER =
   /^(0|1|2|3|defpoints|ve|vp|viewport|layer\d*|text\w*|dim\w*|kichthuoc|khung\w*|bv(khung|ten|chugiai|tenchugiai|khungten|khungbanve)\w*|\w*chugiai\w*|\w*ghichu\w*|\w*kyhieu\w*|gchu|hkqhgchu|\w*text|\w*dim|tenkenh\w*|ten\w*|\w*mattcat\w*|mcat|kh ?mc|mcduong|\w*tieude\w*|\w*hoagio\w*|\w*thuoc(tyle)?\w*|\w*tyle\w*|\w*logo\w*)$/;
@@ -201,13 +279,28 @@ const NEVER =
 /** A layer name that says "no data" (annotation, frames, dimensions…), whatever is drawn on it. */
 export const isAnnotationLayer = (compact: string) => NEVER.test(compact) || compact === '';
 
-const BOUNDARY_PLAN = /rglap|ranh\w*lap|lapquyhoach|ranhquyhoach|ranhqh|rgqh|ranhnghiencuu|phamvinghiencuu/;
-const BOUNDARY_ADMIN = /rgcapcoso|ranhgioi(xa|huyen|tinh|hanhchinh)|ranh(xa|huyen|tinh|hanhchinh)|diagioi|rg(xa|huyen|tinh|hc)\b|ranhgioihuyen|ranhap|rgap/;
+/**
+ * Layer names of the planning boundary: "BV_Rg_Lapquyhoach", "Ranh giới quy hoạch", "RANH QH", "RANH THIET KE", "PVNC"…
+ * — not the boundary of a neighbouring or already approved plan.
+ */
+export const PLAN_BOUNDARY_LAYER =
+  /^(?!.*(?:daduyet|pheduyet|lancan|giapranh|tiepgiap)).*(?:rglap|ranh\w*lap|lapquyhoach|ranh(?:gioi)?(?:quyhoach|qh|nghiencuu|nc$|thietke|duan|khudat|doan)|rgqh|rgnc|phamvi(?:nghiencuu|quyhoach|qh|lap)|pvnc|pvqh)/;
+const BOUNDARY_ADMIN = /rgcapcoso|rgcap(xa|huyen|tinh)|ranh(gioi)?(xa(?!y)|phuong|thitran|huyen|tinh(?!khong)|hanhchinh)|diagioi|rg(xa|huyen|tinh|hc)\b|ranhap(?!luc)|rgap(?!luc)/;
+/** Lines of a survey or of the parcels that hold the word "ranh" but are no boundary a class is made for. */
+const PARCEL_EDGE = /ranh(gioi)?(lo|thua|dat|nha|phubemat|thucvat|khaosat|nuocmat|chu|canh)|ranhddc|netbao/;
 /** Land use colours repeated under infrastructure maps (already taken from the land use map). */
-const LAND_USE_BACKGROUND = /^(qhdd|qhdh|ht|hkqh|ntm|hkqhntm)?dat|^ntm|^qhdd|^qhdh/;
+const LAND_USE_BACKGROUND = /^(qhdd|qhdh|ht|hkqh|ntm|hkqhntm)?dat|^ntm/;
+/** The edge of the water (survey): "Đường bờ nước", "Đường mép nước", "Mặt nước". */
+const WATER_EDGE = /(bo|mep|mat)(nuoc|song|kenh|rach|ho)(?!ng)/;
 
 /** Classes per kind for a theme, by keyword. Returns [class, phanLoai] or null. */
-type Pick = { theme: Theme; cls: string; phanLoai: string } | null;
+type Pick = {
+  theme: Theme;
+  cls: string;
+  phanLoai: string;
+  /** The name leaves something open: what to look at (the row is flagged). */
+  review?: string;
+} | null;
 
 /** Contour lines, spot heights (NenDiaHinh) and boundary markers (MocGioi). */
 function terrainOrMarker(c: string, kind: GeomKind, facts: LayerFacts, role: RoleId): Pick {
@@ -220,17 +313,26 @@ function terrainOrMarker(c: string, kind: GeomKind, facts: LayerFacts, role: Rol
   return null;
 }
 
-function roads(c: string, kind: GeomKind, p: string): Pick {
-  // "Đường điện / đường ống / đường dây …" are utility lines, not roads (they only share the word "đường").
-  if (/duong(day)?dien|duongday|duongong|duongnuoc|duongcap|duongthoat|duongtruyen/.test(c)) return null;
+function roads({ c, w }: LayerName, kind: GeomKind, p: string): Pick {
+  // "Đường điện / đường ống / đường dây …" are utility lines, not roads (they only share the word "đường"); nor is the
+  // edge of a river ("Đường bờ nước").
+  if (/duong(day)?dien|duongday|duongong|duongnuoc|duongcap|duongthoat|duongtruyen|netbao/.test(c) || WATER_EDGE.test(c)) return null;
   // Layers of a cleaned drawing (HTKT_CD_… power, HTKT_CN_… water, HTKT_TN_… drainage, HTKT_TTLL_… telecom) are no roads.
   if (/^htkt(cd|cn|tn|ttll)/.test(c)) return null;
-  if (!/duong|giaothong|htktgt|^gt|gt$|quoclo|tinhlo|huyenlo|^ql|^dt|^dh|lo$|nhua|betong|cau$|^cau|caucong|ben|baido|tim|mepduong|bovia|leduong|hem|ngo|mcn|logioi|chigioi/.test(c)) return null;
+  if (
+    !/duong|giaothong|htktgt|^gt|gt$|quoclo|tinhlo|huyenlo|^(ql|dt|dh|hl|tl)\d|dtinh|nhua|betong|cau$|^cau|caucong|ben(xe|cang|do|pha|bai|thuy)|baido|timduong|timtuyen|bovia|vihe|viahe|logioi|chigioi/.test(c) &&
+    !/(^| )(tim|hem|ngo|ql|ben|mcn)( |$)|(^| )lo( \d+)?$/.test(w)
+  )
+    return null;
+  if (/duongsat/.test(c)) return kind === 'L' ? { theme: 'gt', cls: 'MangLuoiGiaoThongDuongSat_L', phanLoai: 'Đường sắt' } : null;
+  if (/duongthuy/.test(c)) return kind === 'L' ? { theme: 'gt', cls: 'MangLuoiGiaoThongDuongThuy_L', phanLoai: 'Đường thủy' } : null;
   // "Hè đường": the thin lines on both sides of a road (the road reserve, drawn blue like the lộ giới lines of other
   // drawings), around the wide polyline that is the carriageway — the red lines, not the axis.
   if (/heduong/.test(c)) return kind === 'L' ? { theme: 'cg', cls: 'ChiGioiDuongDo_L', phanLoai: 'Chỉ giới đường đỏ' } : null;
   if (/logioi|chigioiduongdo|cgdd|duongdo/.test(c)) return kind === 'L' ? { theme: 'cg', cls: 'ChiGioiDuongDo_L', phanLoai: 'Chỉ giới đường đỏ' } : null;
   if (/chigioixaydung|cgxd/.test(c)) return kind === 'L' ? { theme: 'cg', cls: 'ChiGioiXayDung_L', phanLoai: 'Chỉ giới xây dựng' } : null;
+  // "Chỉ giới" alone (HTKT_GT_Chigioi of Thông tư 16 holds both kinds): the red line is the usual one.
+  if (/chigioi/.test(c)) return kind === 'L' ? { theme: 'cg', cls: 'ChiGioiDuongDo_L', phanLoai: 'Chỉ giới đường đỏ', review: 'chỉ giới đường đỏ hay chỉ giới xây dựng' } : null;
   if (kind === 'A') {
     if (/ben|baido|cau|nut/.test(c)) return { theme: 'gt', cls: 'CongTrinhGiaoThong_A', phanLoai: roadPhanLoai(c) ?? p };
     return { theme: 'gt', cls: 'MangLuoiGiaoThongDuongBo_A', phanLoai: roadPhanLoai(c) ?? p };
@@ -240,14 +342,15 @@ function roads(c: string, kind: GeomKind, p: string): Pick {
   const label = roadPhanLoai(c) ?? p;
   if (/mep|bovia|leduong|vihe|viahe|phancach|mcn/.test(c)) return { theme: 'gt', cls: 'BoViaDaiPhanCach_L', phanLoai: p };
   if (/huongdi/.test(c)) return { theme: 'gt', cls: 'HuongDi_L', phanLoai: p };
-  if (/^cau|cau$|caucong|congtrinh|htktgtcau/.test(c)) return { theme: 'gt', cls: 'CongTrinhGiaoThong_L', phanLoai: label };
+  if (/^cau|cau$|caucong|congtrinh|htktgtcau|htktgttuynen/.test(c)) return { theme: 'gt', cls: 'CongTrinhGiaoThong_L', phanLoai: label };
   return { theme: 'gt', cls: 'MangLuoiGiaoThongDuongBo_L', phanLoai: label };
 }
 
-function power(c: string, kind: GeomKind): Pick {
-  if (!/dien|kv|^ee|^e$|^e\d|cdtuyen|tuyen\d|trungthe|hathe|caothe|tba|bienap|tramdien|dientram|chieusang|denduong|^den|^htktcd/.test(c)) return null;
+function power({ c, w }: LayerName, kind: GeomKind): Pick {
+  // "Bưu điện" is telecom, "diện tích" a label, "KV" = khu vực unless a number stands before it.
+  if (!/(?<!buu|dai)dien(?!tich|hinh|giai|dan|bien)|\d{2,3}kv|^ee|^e$|^e\d|cdtuyen|trungthe|hathe|caothe|tba|bienap|chieusang|denduong|dencaoap|^den$|^htktcd/.test(c) && !/(^| )tuyen \d{2,3}( |$)/.test(w)) return null;
   const v = kv(c);
-  if (/chieusang|denduong|^den/.test(c)) return kind === 'L' ? { theme: 'dien', cls: 'MangLuoiChieuSang_L', phanLoai: 'Đường điện chiếu sáng' } : kind === 'T' ? null : { theme: 'dien', cls: 'CongTrinhChieuSang_P', phanLoai: 'Đèn điện chiếu sáng' };
+  if (/chieusang|denduong|dencaoap|^den$/.test(c)) return kind === 'L' ? { theme: 'dien', cls: 'MangLuoiChieuSang_L', phanLoai: 'Đường điện chiếu sáng' } : kind === 'T' ? null : { theme: 'dien', cls: 'CongTrinhChieuSang_P', phanLoai: 'Đèn điện chiếu sáng' };
   if (/tba|bienap|tram/.test(c)) {
     if (kind === 'A' || kind === 'P') return { theme: 'dien', cls: 'CongTrinhCapDien_P', phanLoai: v ? `Trạm biến áp ${v} kV` : 'Trạm biến áp' };
     return null; // outline of the symbol
@@ -256,8 +359,16 @@ function power(c: string, kind: GeomKind): Pick {
   return null;
 }
 
-function water(c: string, kind: GeomKind, p: string): Pick {
-  if (!/capnuoc|^cn|ongnuoc|ong(d|phi)?\d|tuyenong|nuocsach|nhamaynuoc|tramcapnuoc|tramnuoc|pccc|cuuhoa|hong|tru(cuu)?hoa|daunoi|thapnuoc|nuoc$/.test(c)) return null;
+/** A culvert under a road: a value of the drainage class ("Cống qua đường"), neither a bridge nor a water pipe. */
+const CULVERT = /conggiaothong|congquaduong|congduong/;
+
+function water({ c, w }: LayerName, kind: GeomKind, p: string): Pick {
+  if (/thoat|nuoc(thai|mua)/.test(c) || WATER_EDGE.test(c)) return null;
+  if (
+    !/capnuoc|^cn(?!tt|ghiep)|(?<!c)ongnuoc|(duong|tuyen)ong|ongcap|nuocsach|nhamaynuoc|tramnuoc|pccc|cuuhoa|tru(cuu)?hoa|daunoi|thapnuoc|(^|duong|tuyen|mangluoi|hethong|qh|ht)nuoc$/.test(c) &&
+    !/(^| )(ong|hong)( |$)/.test(w)
+  )
+    return null;
   if (/pccc|cuuhoa|truhoa|hongcuuhoa/.test(c)) return kind === 'L' ? null : { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_P', phanLoai: 'Trụ cứu hỏa' };
   if (/daunoi/.test(c)) return kind === 'L' ? null : { theme: 'nuoc', cls: 'DiemDauNoi_P', phanLoai: 'Điểm đấu nối' };
   if (/nhamay|tram|thap|be$|xuly/.test(c)) return kind === 'A' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_A', phanLoai: 'Trạm cấp nước' } : kind === 'P' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_P', phanLoai: 'Trạm cấp nước' } : null;
@@ -269,19 +380,31 @@ function water(c: string, kind: GeomKind, p: string): Pick {
  * A manhole drawn only as small closed outlines (no hatch of the same layer, no point): the outline is all there is of the
  * symbol, so each closed outline is a point (Đôn Châu: GA_CONG(THOATNUOC), 24 squares). With a hatch the hatch is the data.
  */
-const outlineOnlySymbol = (c: string, facts: LayerFacts) => /hoga|giengthu|gietthu|ganuoc/.test(c) && !facts.layerHasPolygons && (facts.closedShare ?? 0) >= 0.5;
+const outlineOnlySymbol = (c: string, facts: LayerFacts) => /hoga|giengthu|gietthu|ganuoc|gacong/.test(c) && !facts.layerHasPolygons && (facts.closedShare ?? 0) >= 0.5;
 
-function drainage(c: string, kind: GeomKind, p: string, defaultMua: boolean): Pick {
-  const thai = /nuocthai|tnt|^nt\b|xulynuocthai|htxl|tramxl|nhamayxl/.test(c);
-  const mua = /nuocmua|tnm|mua$/.test(c);
-  if (!thai && !mua && !/thoatnuoc|^tn|cong(thoat|tron|hop|d\d)|muong|ranh|luuvuc|phanluu|huongthoat|xuly|chatthai|rac|hoga|miengxa|cuaxa/.test(c)) return null;
+/** A ditch ("rãnh thoát nước"): without accents "RANH" is a boundary, unless the rest of the name says water or concrete. */
+const isDitch = ({ c, s }: LayerName) => /rãnh/.test(s) || /ranh(thoat|nuocmua|nuocthai|btct|be?tong|xay|bien|doc|tamgiac|hop|b\d)/.test(c);
+const isRubbish = ({ c, w }: LayerName) => /chatthai|bairac|xulyrac|racthai|(thu|thugom|gom|diem|tram)rac(?!h)/.test(c) || /(^| )(rac|ctr)( |$)/.test(w);
+
+function drainage(n: LayerName, kind: GeomKind, p: string, defaultMua: boolean): Pick {
+  const { c, w } = n;
+  if (CULVERT.test(c) || WATER_EDGE.test(c)) return null;
+  const thai = /nuocthai|tnt|xulynuocthai|htxl|tramxl|nhamayxl|wastewater|sewer/.test(c);
+  const mua = /nuocmua|tnm|mua$|stormwater|rainwater/.test(c);
+  const rubbish = isRubbish(n);
+  // "MUONG_AO" is the bank of a pond drawn by the survey, not a drain.
+  if (
+    !thai && !mua && !rubbish && !isDitch(n) && !/thoatnuoc|^tn(?!mt)|cong(thoat|tron|hop|ngam|bt)|(?<!kenh)muong(?!ao)|luuvuc|phanluu|huongthoat|xuly(?!nen)|hoga|miengxa|cuaxa/.test(c) &&
+    !/(^| )(cong d ?\d+|d\d{3,4})( |$)/.test(w)
+  )
+    return null;
   if (/miengxa|cuaxa/.test(c)) return kind === 'L' || kind === 'T' ? null : thai ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Miệng xả' } : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Miệng xả' };
-  if (/hoga|giengthu|gietthu|ganuoc/.test(c)) {
+  if (/hoga|giengthu|gietthu|ganuoc/.test(c) || (/gacong/.test(c) && kind === 'P')) {
     if (kind === 'L' || kind === 'T') return null;
     return thai ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Hố ga' } : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Hố ga thoát nước mưa' };
   }
   if (/luuvuc/.test(c)) return kind === 'A' ? { theme: 'cbkt', cls: 'PhanVungLuuVuc_A', phanLoai: p } : null;
-  if (/chatthai|rac|xulyrac/.test(c)) return kind === 'L' || kind === 'T' ? null : { theme: 'tnt', cls: kind === 'A' ? 'CongTrinhTNTvaVSMT_A' : 'CongTrinhTNTvaVSMT_P', phanLoai: 'Khu xử lý chất thải rắn' };
+  if (rubbish) return kind === 'L' || kind === 'T' ? null : { theme: 'tnt', cls: kind === 'A' ? 'CongTrinhTNTvaVSMT_A' : 'CongTrinhTNTvaVSMT_P', phanLoai: 'Khu xử lý chất thải rắn' };
   if (/xuly|tram|nhamay|htxl/.test(c)) return kind === 'L' || kind === 'T' ? null : { theme: 'tnt', cls: kind === 'A' ? 'CongTrinhTNTvaVSMT_A' : 'CongTrinhTNTvaVSMT_P', phanLoai: 'Trạm xử lý nước thải' };
   if (kind !== 'L') return null;
   if (/huong/.test(c)) return thai ? { theme: 'tnt', cls: 'HuongThoatNuocThai_L', phanLoai: p } : { theme: 'cbkt', cls: 'HuongThoatNuocMua_L', phanLoai: p };
@@ -290,14 +413,16 @@ function drainage(c: string, kind: GeomKind, p: string, defaultMua: boolean): Pi
   return { theme: 'cbkt', cls: 'MangLuoiThoatNuocMua_L', phanLoai: 'Tuyến thoát nước mưa' };
 }
 
-function telecom(c: string, kind: GeomKind): Pick {
+function telecom({ c }: LayerName, kind: GeomKind): Pick {
   if (!/ttll|thongtin|vienthong|capquang|cap(tt|thongtin)|bts|buudien|tongdai|tramthu|cotang|cot(tt|anten)|internet/.test(c)) return null;
   if (/bts|buudien|tongdai|tram|cot|congtrinh/.test(c)) return kind === 'L' || kind === 'T' ? null : { theme: 'ttll', cls: kind === 'A' ? 'CongTrinhThongTin_A' : 'CongTrinhThongTin_P', phanLoai: /bts|cot/.test(c) ? 'Trạm thu phát sóng' : /buudien/.test(c) ? 'Bưu điện, bưu cục' : 'Trạm thông tin' };
   return kind === 'L' ? { theme: 'ttll', cls: 'MangLuoiCapThongTin_L', phanLoai: 'Tuyến cáp thông tin' } : null;
 }
 
 function boundary(c: string, kind: GeomKind, facts: LayerFacts): Pick {
-  if (BOUNDARY_PLAN.test(c)) {
+  // "RANH DU AN", "RANH KHU DAT": the boundary of the plan when it is one outline, else the projects / lots inside it.
+  const several = /ranh(gioi)?(duan|khudat|doan)/.test(c) && (facts.shapes ?? 0) > 3;
+  if (PLAN_BOUNDARY_LAYER.test(c) && !several) {
     if (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) > 0)) return { theme: 'ranh', cls: 'RanhGioiQuyHoach_A', phanLoai: 'Ranh giới lập quy hoạch' };
     return null;
   }
@@ -307,6 +432,79 @@ function boundary(c: string, kind: GeomKind, facts: LayerFacts): Pick {
   }
   return null;
 }
+
+/**
+ * The infrastructure layers of Thông tư 16 (Phụ lục I, Mục 8): `HTKT_<mạng>_<Tên>`, with the stage in front in the
+ * official library (HT_ hiện trạng, QHDD_ đợt đầu, QHDH_ dài hạn). The network is written in the name, so it is never guessed.
+ */
+const TT16_NETWORK = /^(?:(?:ht|qhdd|qhdh|qh) )?htkt (cd|cn|tn|ttll|tll|gt|cbkt|ctr|nt|nlk|th|mt)( .*|)$/;
+/** The same written without separators ("HTKTCD_Tuyen") for the networks whose letters start no other word. */
+const TT16_NETWORK_GLUED = /^(?:ht|qhdd|qhdh|qh)?htkt(cd|cn|tn|ttll|tll|gt)(.*)$/;
+const NETWORK_NAME: Record<string, string> = {
+  cd: 'cấp điện', cn: 'cấp nước', tn: 'thoát nước', ttll: 'thông tin liên lạc', tll: 'thông tin liên lạc', gt: 'giao thông', cbkt: 'chuẩn bị kỹ thuật', ctr: 'chất thải rắn', nt: 'nghĩa trang', nlk: 'năng lượng khác', th: 'tổng hợp đường dây, đường ống', mt: 'môi trường',
+};
+
+function networkLayer(network: string, rest: string, n: LayerName, kind: GeomKind, p: string, facts: LayerFacts): Pick {
+  const as = (c: string): LayerName => ({ c, w: n.w.replace(/^(ht|qhdd|qhdh|qh) (?=htkt)/, ''), s: n.s });
+  const symbol = kind === 'L' && outlineOnlySymbol(rest, facts) ? 'P' : kind;
+  // The prefix is taken off for drainage: "htkttn…" holds the letters "tnt" that mean "thoát nước thải" in its rules.
+  const drain = (name: string) => drainage(as(name), symbol, p, !facts.wasteMap) ?? drainage(as(`thoatnuoc${name}`), symbol, p, !facts.wasteMap);
+  const energy = (): Pick =>
+    kind === 'L' ? { theme: 'nl', cls: 'MangLuoiNangLuong_L', phanLoai: p } : kind === 'T' ? null : { theme: 'nl', cls: kind === 'A' ? 'CongTrinhNangLuong_A' : 'CongTrinhNangLuong_P', phanLoai: p };
+  switch (network) {
+    case 'cd':
+      return power(as(`htktcd${rest}`), kind) ?? (kind === 'A' || kind === 'P' ? { theme: 'dien', cls: 'CongTrinhCapDien_P', phanLoai: 'Trạm biến áp', review: 'trạm biến áp hay công trình điện khác' } : null);
+    case 'cn':
+      return water(as(`cn${rest}`), kind, p) ?? (kind === 'A' || kind === 'P' ? { theme: 'nuoc', cls: 'CongtrinhCapNuocPCCC_P', phanLoai: 'Trạm cấp nước', review: 'công trình cấp nước loại gì' } : null);
+    case 'tn':
+      return (
+        drain(rest) ??
+        (kind === 'A' || kind === 'P'
+          ? /thai/.test(rest) || (facts.wasteMap && !/mua/.test(rest))
+            ? { theme: 'tnt', cls: 'CongTrinhTNTvaVSMT_P', phanLoai: 'Hố ga', review: 'công trình thoát nước thải loại gì' }
+            : { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: 'Hố ga thoát nước mưa', review: 'công trình thoát nước mưa loại gì' }
+          : null)
+      );
+    case 'ttll':
+    case 'tll':
+      return telecom(as(`ttll${rest}`), kind);
+    case 'gt':
+      return roads(as(`htktgt${rest}`), kind, p);
+    case 'ctr':
+      return kind === 'A' || kind === 'P' ? { theme: 'tnt', cls: kind === 'A' ? 'CongTrinhTNTvaVSMT_A' : 'CongTrinhTNTvaVSMT_P', phanLoai: 'Khu xử lý chất thải rắn' } : null;
+    case 'nt':
+      return kind === 'A' || kind === 'P' ? { theme: 'tnt', cls: kind === 'A' ? 'CongTrinhTNTvaVSMT_A' : 'CongTrinhTNTvaVSMT_P', phanLoai: 'Nghĩa trang' } : null;
+    case 'mt':
+      return null;
+    case 'nlk':
+      return energy();
+    case 'cbkt':
+      if (/duongmuc/.test(rest)) return kind === 'L' ? { theme: 'cbkt', cls: 'DongMucThietKe_L', phanLoai: 'Đường đồng mức thiết kế' } : null;
+      if (/^thietke/.test(rest)) return kind === 'L' ? { theme: 'cbkt', cls: 'PhanLuuThoatNuocMua_L', phanLoai: 'Đường phân lưu' } : kind === 'A' ? { theme: 'cbkt', cls: 'PhanVungSanNen_A', phanLoai: p, review: 'khu vực tôn nền, hạ nền hay nạo vét' } : null;
+      if (/^(tuyen|tram)/.test(rest) && kind === 'P') return { theme: 'cbkt', cls: 'CongTrinhCBKT_P', phanLoai: /^tuyen/.test(rest) ? 'Miệng xả' : p, ...(/^tram/.test(rest) ? { review: 'trạm bơm tiêu, giếng thu hay cống qua đường' } : {}) };
+      return kind === 'L' ? { theme: 'cbkt', cls: 'MangLuoiThoatNuocMua_L', phanLoai: 'Tuyến thoát nước mưa', review: 'layer này của Thông tư 16 gồm cả cống, mương, kè, đê' } : null;
+    default: {
+      // HTKT_TH_…: the lines of the "tổng hợp đường dây, đường ống" map.
+      if (kind !== 'L') return null;
+      if (/^capdien/.test(rest)) return power(as('htktcdtuyen'), kind);
+      if (/^capnuoc/.test(rest)) return water(as('cntuyen'), kind, p);
+      if (/^thoatnuoc/.test(rest)) return drain(rest);
+      if (/^tt/.test(rest)) return telecom(as('ttlltuyen'), kind);
+      return /^nlk/.test(rest) ? energy() : null;
+    }
+  }
+}
+
+const BUILDING_WORDS = /nhaxay|nhatol|nhatam|nhakienco|bankienco|bkc|kientruc|congtrinh/;
+/** "NHA_T", "KS-NHA", "CONGTRINHCU" — not "CAP NHAT", "CHI NHANH", nor a land use that only starts with "nhà". */
+const isBuildingName = ({ c, w }: LayerName) => (BUILDING_WORDS.test(c) || /(^| )nha(?!t\b|nh|n\b|ng|p\b)/.test(w)) && !/nhavanhoa|nhatho|nhatang|nhamay/.test(c);
+const buildingLabel = (c: string) => (/bkc|bankienco/.test(c) ? 'Nhà bán kiên cố' : /kc|kienco/.test(c) ? 'Nhà kiên cố' : 'Công trình xây dựng');
+/**
+ * Many house-sized shapes on a map of the existing state are the buildings themselves, whatever the layer or the colour
+ * says of the land (An Trường: HT_DAT_DD_Nhomnhao, 22 342 outlines of 54 m²; An Phú Tân: 6 283 fills of 56 m² on layer 0).
+ * Never used on a planning map: the lots of a terrace are as small as that.
+ */
+export const houseSized = (f: LayerFacts) => (f.shapes ?? 0) >= 30 && (f.medianArea ?? Infinity) <= 400;
 
 const SDD_ROLES = new Set<RoleId>(['ht-sdd', 'qh-sdd']);
 
@@ -319,13 +517,14 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
   const none = (reason: string): Suggestion => ({ target: null, phanLoai: '', reason });
   const unknown = (reason: string): Suggestion => ({ target: null, phanLoai: '', reason, unknown: true });
   if (!role.db) return none('Bản vẽ không dùng để tạo dữ liệu');
-  const c = compactName(layer);
+  const n = layerName(layer);
+  const c = n.c;
   const p = prettyLayer(layer);
   const hien = role.db === 'HienTrang';
   const at = (x: NonNullable<Pick>, why: string): Suggestion => {
     // Ranh giới is written to QuyHoach (and copied to HienTrang when it has none — see features.ts).
     const db = x.theme === 'ranh' ? 'QuyHoach' : x.theme === 'dh' ? 'NenDiaHinh' : x.theme === 'moc' ? 'MocGioi' : role.db!;
-    return { target: targetPath(db, DATASET[x.theme][db === 'HienTrang' ? 0 : 1], x.cls), phanLoai: x.phanLoai, reason: why };
+    return { target: targetPath(db, DATASET[x.theme][db === 'HienTrang' ? 0 : 1], x.cls), phanLoai: x.phanLoai, reason: x.review ? `${why} — xem lại: ${x.review}` : why, ...(x.review ? { review: true } : {}) };
   };
 
   // Boundaries: kept only from the drawing whose role is "ranh" or from any map when it is the planning area
@@ -341,7 +540,10 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
   if (NEVER.test(c) || c === '') return none('Chữ, ký hiệu, khung, kích thước — không phải dữ liệu GIS');
   if (/tuongrao|hangrao/.test(c)) return none('Tường rào — không có lớp tương ứng');
   // Terrain and boundary markers have their own databases, whatever the map they are drawn on.
-  const dm = terrainOrMarker(c, kind, facts, roleId);
+  if (CULVERT.test(c) && kind !== 'T')
+    return at({ theme: 'cbkt', cls: kind === 'L' ? 'MangLuoiThoatNuocMua_L' : 'CongTrinhCBKT_P', phanLoai: 'Cống qua đường', review: 'cống qua đường ghi vào lớp thoát nước' }, 'Tên layer là cống qua đường');
+  const network = TT16_NETWORK.exec(n.w) ?? TT16_NETWORK_GLUED.exec(c);
+  const dm = network ? null : terrainOrMarker(c, kind, facts, roleId);
   if (dm) return at(dm, dm.cls.startsWith('Moc') ? 'Mốc giới quy hoạch' : 'Nền địa hình');
   // The outline of a symbol that also has its point / hatch (a manhole, a transformer station): the point is the data.
   if (kind === 'L' && /hoga|giengthu|gietthu|dientram|tramdien|^tba|bienap/.test(c) && !outlineOnlySymbol(c, facts)) return none('Nét viền ký hiệu (hố ga, trạm điện…) — đối tượng lấy từ điểm / hatch');
@@ -362,18 +564,15 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
     return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bankienco|bkc/.test(c) ? 'Nhà bán kiên cố' : /kienco/.test(c) ? 'Nhà kiên cố' : /tam/.test(c) ? 'Nhà tạm' : 'Công trình xây dựng' }, 'Nhà / công trình (layer KTCQ_… của bản vẽ đã chuẩn hóa)');
   if (/nenbetong|kebetong/.test(c)) return none('Sân / nền / kè bê tông (hình khép kín nhỏ) — không phải đường');
 
-  // Layers of a cleaned drawing name the network they belong to (HTKT_<CD|CN|TN|TTLL>_…): that wins over the words in the
+  // The network written in the name (Thông tư 16 and the cleaned drawings: HTKT_<CD|CN|TN|TTLL>_…) wins over the words in the
   // rest of the name ("Duongday" is a power line, not a road) and over the kind of map the layer is drawn on.
-  const network = /^htkt(cd|cn|tn|ttll|gt)/.exec(c)?.[1];
   if (network && kind !== 'T') {
-    // The prefix is taken off for drainage: "htkttn…" holds the letters "tnt" that mean "thoát nước thải" in the drainage rules.
-    const net =
-      network === 'cd' ? power(c, kind)
-      : network === 'cn' ? water(c, kind, p)
-      : network === 'tn' ? drainage(c.replace(/^htkttn/, ''), kind === 'L' && outlineOnlySymbol(c, facts) ? 'P' : kind, p, true)
-      : network === 'ttll' ? telecom(c, kind)
-      : roads(c, kind, p); // a road / bridge is no land use, and no outline of a parcel, whatever shape it is drawn in
-    if (net) return at(net, `Layer ${layer} của bản vẽ đã chuẩn hóa — ${network === 'cd' ? 'cấp điện' : network === 'cn' ? 'cấp nước' : network === 'tn' ? 'thoát nước' : network === 'ttll' ? 'thông tin liên lạc' : 'giao thông'}`);
+    const rest = network[2].replace(/ /g, '');
+    const net = networkLayer(network[1], rest, n, kind, p, facts);
+    if (!net && WATER_EDGE.test(c)) return none('Bờ nước, mép nước khảo sát — nền địa hình');
+    if (net) return at(net, `Layer ${layer} đặt tên theo Thông tư 16 — ${NETWORK_NAME[network[1]]}`);
+    if (kind === 'L' && /tram|hoga|congtrinh|buudien|cot|tru/.test(rest)) return none('Nét viền ký hiệu công trình hạ tầng — đối tượng lấy từ điểm / hatch');
+    return unknown(`Layer hạ tầng (${NETWORK_NAME[network[1]]}) — chưa có lớp cho kiểu hình này, hãy chọn`);
   }
 
   if (kind === 'T') {
@@ -387,16 +586,21 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
     // trace of those parcels: their pieces are chained into areas (the existing-state copies "HT_…" stay out).
     const outlineOnly = kind === 'L' && !facts.layerHasPolygons && !!tt16LandUse(c) && !/^ht/.test(c);
     if (kind === 'A' || outlineOnly || (kind === 'L' && !facts.layerHasPolygons && (facts.closedShare ?? 0) >= 0.8)) {
-      if (/nha|bkc|kientruc|congtrinh|nhaxay/.test(c) && !/nhavanhoa|nhatho|nhatang/.test(c))
-        return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bkc/.test(c) ? 'Nhà bán kiên cố' : /kc|kiencuo/.test(c) ? 'Nhà kiên cố' : 'Công trình xây dựng' }, 'Nhà / công trình');
-      if (/phankhu/.test(c) && !hien) return at({ theme: 'sdd', cls: 'PhanKhuQuyHoach_A', phanLoai: p }, 'Phân khu');
       const lu = layerLandUse(c);
+      // Small shapes of the survey are houses, also on a layer named after residential land — but a hatch on a layer
+      // named "DAT_…" is the land it says.
+      if (hien && lu === 'Đất ở' && houseSized(facts) && (kind === 'L' || !/dat/.test(c)))
+        return { ...at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: 'Công trình xây dựng' }, `Tên layer là đất ở nhưng ${facts.shapes} hình có cỡ một căn nhà (trung vị ${Math.round(facts.medianArea!)} m²)`), review: true };
+      // "Nhà ở liền kề", "Nhóm nhà ở" are residential land, not buildings: the names of Thông tư 16 and "nhà ở" come first.
+      if (!tt16LandUse(c) && lu !== 'Đất ở' && !/^(qhdd|qhdh|ht|hkqh|qh)?dat/.test(c) && isBuildingName(n))
+        return { ...at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: buildingLabel(c) }, 'Nhà / công trình'), ...(hien ? {} : { review: true }) };
+      if (/phankhu/.test(c) && !hien) return at({ theme: 'sdd', cls: 'PhanKhuQuyHoach_A', phanLoai: p }, 'Phân khu');
       if (lu) return at({ theme: 'sdd', cls: 'ChucNangSuDungDat_A', phanLoai: lu }, 'Loại đất nhận ra từ tên layer');
       if (/^(qhdd|qhdh|ht|hkqh)?dat|^ntm/.test(c)) return at({ theme: 'sdd', cls: 'ChucNangSuDungDat_A', phanLoai: p }, 'Layer đất (DAT_…)');
       return unknown('Chưa nhận ra loại đất — hãy chọn lớp');
     }
     if (kind === 'L') {
-      const r = roads(c, kind, p);
+      const r = roads(n, kind, p);
       if (r && r.theme === 'cg') return at(r, 'Lộ giới / chỉ giới');
       if (r && /tim/.test(c)) return at(r, 'Tim đường');
       // A dossier whose only map is the land-use one (Đôn Châu) draws its roads and bridges on it as open lines
@@ -410,27 +614,27 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
 
   if (LAND_USE_BACKGROUND.test(c)) return none('Nền sử dụng đất — đã lấy từ bản đồ sử dụng đất');
 
-  const tries: ((c: string, k: GeomKind, p: string) => Pick)[] =
-    roleId === 'qh-gt'
-      ? [roads]
-      : roleId === 'qh-dien'
-        ? [power]
-        : roleId === 'qh-nuoc'
-          ? [water]
-          : roleId === 'qh-tn'
-            ? [(cc, k, pp) => drainage(cc, k, pp, true)]
-            : roleId === 'qh-ttll'
-              ? [telecom]
-              : roleId === 'ht-htkt'
-                ? [power, water, (cc, k, pp) => drainage(cc, k, pp, true), telecom, roads]
-                : [];
-  if (roleId === 'ht-htkt' && /^nha|bkc|congtrinh/.test(c) && !/nhavanhoa|nhatho|nhatang/.test(c)) {
-    if (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)) return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bkc/.test(c) ? 'Nhà bán kiên cố' : /kc/.test(c) ? 'Nhà kiên cố' : /tam|^nhat$/.test(c) ? 'Nhà tạm' : 'Công trình xây dựng' }, 'Nhà / công trình');
+  if (PARCEL_EDGE.test(c)) return none('Ranh thửa / ranh khảo sát — không phải dữ liệu của lớp nào');
+  const drain = (nn: LayerName, k: GeomKind, pp: string) => drainage(nn, k === 'L' && outlineOnlySymbol(c, facts) ? 'P' : k, pp, !facts.wasteMap);
+  const tries: Partial<Record<RoleId, ((n: LayerName, k: GeomKind, p: string) => Pick)[]>> = {
+    'qh-gt': [roads],
+    'qh-dien': [power],
+    'qh-nuoc': [water],
+    'qh-tn': [drain],
+    'qh-ttll': [telecom],
+    // Roads last: "đường" is in the name of most lines.
+    'ht-htkt': [telecom, drain, water, power, roads],
+  };
+  if (roleId === 'ht-htkt' && isBuildingName(n)) {
+    if (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)) return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /tam|^nhat$/.test(c) ? 'Nhà tạm' : buildingLabel(c) }, 'Nhà / công trình');
     return none('Ký hiệu / chữ của nhà');
   }
-  for (const t of tries) {
-    const r = t(c, kind, p);
-    if (r) return at(r, 'Tên layer khớp chuyên đề của bản vẽ');
+  const found = (tries[roleId] ?? []).map((t) => t(n, kind, p)).filter((x): x is NonNullable<Pick> => !!x);
+  if (found.length) {
+    // Two networks in one name ("CAP DIEN - CAP NUOC"): the first is taken, for the user to confirm.
+    const other = found.slice(1).find((x) => x.theme !== found[0].theme && x.theme !== 'gt' && x.theme !== 'cg');
+    const s = at(found[0], 'Tên layer khớp chuyên đề của bản vẽ');
+    return other ? { ...s, review: true, reason: `${s.reason}; tên cũng nói tới ${other.phanLoai}` } : s;
   }
   if (roleId === 'qh-ktcq') {
     if (/diemnhan|cuango|bieu ?tuong/.test(c) && kind !== 'L') return at({ theme: 'tkdt', cls: 'DiemNhanChinh_P', phanLoai: p }, 'Điểm nhấn');
@@ -445,6 +649,7 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
     if (/quantrac/.test(c) && kind !== 'L') return at({ theme: 'mt', cls: 'DiemQuanTrac_P', phanLoai: p }, 'Điểm quan trắc');
   }
   if ((kind === 'A' || kind === 'L') && layerLandUse(c)) return none('Nền sử dụng đất — đã lấy từ bản đồ sử dụng đất');
+  if (WATER_EDGE.test(c)) return none('Bờ nước, mép nước khảo sát — nền địa hình');
   if (/sodo|ghepmanh|luoito?a?do|^level/.test(c)) return none('Sơ đồ ghép mảnh / lưới — không phải dữ liệu GIS');
   return unknown('Chưa nhận ra — hãy chọn lớp nếu layer có dữ liệu');
 }

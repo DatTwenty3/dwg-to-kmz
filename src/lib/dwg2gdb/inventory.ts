@@ -6,10 +6,12 @@ import { colorKey, describeColorKey, keyColor, type ColorContext, type ColorInfo
 import { bboxOf, chainRings, interiorPoint, isClosedLine, labelIn, labelIndex, nearlyClosedOutline, ringArea } from './geometry';
 import { findLabelBoxes } from './labelBox';
 import type { Suspect, SuspectWhy } from './suspectBox';
-import { compactName, isAnnotationLayer, landUseOf, sameLandUse, type GeomKind } from './suggest';
+import { compactName, isAnnotationLayer, landUseOf, PLAN_BOUNDARY_LAYER, sameLandUse, type GeomKind } from './suggest';
 
-/** Layer names of the planning boundary ("BV_Rg_Lapquyhoach", "Ranh giới lập quy hoạch", "RANH QH"…). */
-export const PLAN_BOUNDARY_LAYER = /rglap|ranh\w*lap|lapquyhoach|ranhquyhoach|ranhqh\b|rgqh|ranhnghiencuu|phamvinghiencuu|ranhgioilapqh/;
+/** The names that say "lập quy hoạch" outright: taken as they are. The other names of PLAN_BOUNDARY_LAYER ("RANH THIET KE"…) have to hold the drawing. */
+const NAMED_BOUNDARY = /rglap|ranh\w*lap|lapquyhoach|ranhquyhoach|ranhqh\b|rgqh|ranhnghiencuu|phamvinghiencuu|ranhgioilapqh/;
+/** Line types drawn for the planning boundary ("QH_Ranh giới lập quy hoạch", "GH_NGHIENCUU2"), whatever the layer is called. */
+const BOUNDARY_LINE_TYPE = /lapquyhoach|nghiencuu/;
 
 /**
  * When no layer is named as a planning boundary: the outline of the commune drawn as an administrative boundary
@@ -26,17 +28,103 @@ export interface BoundaryCandidate {
   layer: string;
 }
 
-/** Largest closed outline (≥ 1 ha) on a planning-boundary layer of the drawing (`layerName`: the layer names to look at). */
-export function findBoundary(doc: CadDocument, layerName: RegExp = PLAN_BOUNDARY_LAYER): BoundaryCandidate | null {
+const firstVertex = (e: CadEntity): Vec2 | null =>
+  e.kind === 'polyline' ? (e.points[0] ?? null) : e.kind === 'polygon' ? (e.rings[0]?.[0] ?? null) : e.kind === 'table' ? e.origin : e.position;
+
+/**
+ * Whether an outline is drawn round the drawing: at least a fifth of its objects lie inside. Tập Sơn QH11 keeps the
+ * "RANH THIET KE" of another commune, 35 km away — taken as the boundary, it would leave everything out.
+ */
+function holdsDrawing(ring: Vec2[], doc: CadDocument): boolean {
+  const mask = new RegionMask(ring);
+  const step = Math.max(1, Math.floor(doc.entities.length / 4000));
+  let seen = 0;
+  let held = 0;
+  for (let i = 0; i < doc.entities.length; i += step) {
+    const p = firstVertex(doc.entities[i]);
+    if (!p) continue;
+    seen++;
+    if (mask.contains(p)) held++;
+  }
+  return seen > 0 && held / seen >= 0.2;
+}
+
+/**
+ * Planning boundary of a drawing: the largest closed outline (≥ 1 ha) on a layer named "lập quy hoạch"; else on a layer
+ * with another name of a planning boundary or drawn with its line type, when it holds the drawing; else the outline of
+ * the commune. `layerName`: only the layers the user names.
+ */
+export function findBoundary(doc: CadDocument, layerName?: RegExp): BoundaryCandidate | null {
+  if (layerName) return outlineOn(doc, (e) => layerName.test(compactName(e.layer))) ?? communeOutline(doc);
+  return (
+    outlineOn(doc, (e) => NAMED_BOUNDARY.test(compactName(e.layer)) && PLAN_BOUNDARY_LAYER.test(compactName(e.layer))) ??
+    outlineOn(doc, (e) => PLAN_BOUNDARY_LAYER.test(compactName(e.layer)) || (e.kind === 'polyline' && BOUNDARY_LINE_TYPE.test(compactName(e.lineType ?? ''))), (ring) => holdsDrawing(ring, doc)) ??
+    communeOutline(doc)
+  );
+}
+
+/** No boundary layer at all: the commune outline (≥ 100 ha). */
+function communeOutline(doc: CadDocument): BoundaryCandidate | null {
   let best: BoundaryCandidate | null = null;
+  for (const e of doc.entities)
+    if (e.kind === 'polyline' && ADMIN_BOUNDARY_LAYER.test(compactName(e.layer)) && isClosedLine(e.points, e.closed)) {
+      const area = ringArea(e.points);
+      if (area >= 1e6 && (!best || area > best.area)) best = { ring: e.points, area, layer: e.layer };
+    }
+  return best;
+}
+
+/**
+ * Without any boundary in the folder, outlines on a boundary layer that do not hold their drawing (a legend sample, the
+ * boundary of another project left far away) must not be written as RanhGioiQuyHoach_A: everything is clipped to it.
+ */
+export function strayBoundaries(doc: CadDocument): number[] {
+  const out: number[] = [];
+  doc.entities.forEach((e, i) => {
+    if (e.kind === 'polyline' && PLAN_BOUNDARY_LAYER.test(compactName(e.layer)) && e.points.length > 2 && !holdsDrawing(e.points, doc)) out.push(i);
+  });
+  return out;
+}
+
+/**
+ * Without any boundary in the folder: the layer whose closed outline most likely is it — the smallest one (≥ 1 ha, not
+ * a rectangle: that is the sheet) round at least 90 % of the hatched area. Only proposed to the user, never used.
+ */
+export function likelyBoundary(doc: CadDocument): { layer: string; share: number } | null {
+  const hatches: { p: Vec2; area: number }[] = [];
+  let total = 0;
+  for (const e of doc.entities) {
+    if (e.kind !== 'polygon' || !e.rings[0]?.length) continue;
+    const area = ringArea(e.rings[0]);
+    if (!Number.isFinite(area) || area <= 0) continue;
+    hatches.push({ p: interiorPoint(e.rings[0]), area });
+    total += area;
+  }
+  if (hatches.length < 5) return null;
+  const outlines = doc.entities
+    .flatMap((e) => (e.kind === 'polyline' && e.points.length > 5 && (isClosedLine(e.points, e.closed) || nearlyClosedOutline(e.points)) ? [{ layer: e.layer, ring: e.points, area: ringArea(e.points) }] : []))
+    .filter((o) => o.area >= 1e4 && o.area >= total * 0.5)
+    .sort((a, b) => a.area - b.area)
+    .slice(0, 20);
+  for (const o of outlines) {
+    const mask = new RegionMask(o.ring);
+    let held = 0;
+    for (const h of hatches) if (mask.contains(h.p)) held += h.area;
+    if (held / total >= 0.9) return { layer: o.layer, share: held / total };
+  }
+  return null;
+}
+
+function outlineOn(doc: CadDocument, wanted: (e: CadEntity) => boolean, accept: (ring: Vec2[]) => boolean = () => true): BoundaryCandidate | null {
+  const found: BoundaryCandidate[] = [];
   const consider = (ring: Vec2[], layer: string) => {
     if (ring.length < 3) return;
     const area = ringArea(ring);
-    if (area >= 1e4 && (!best || area > best.area)) best = { ring, area, layer };
+    if (area >= 1e4) found.push({ ring, area, layer });
   };
   const pieces = new Map<string, Vec2[][]>();
   for (const e of doc.entities) {
-    if (!layerName.test(compactName(e.layer))) continue;
+    if (!wanted(e)) continue;
     if (e.kind === 'polyline') {
       if (isClosedLine(e.points, e.closed)) consider(e.points, e.layer);
       else {
@@ -57,15 +145,8 @@ export function findBoundary(doc: CadDocument, layerName: RegExp = PLAN_BOUNDARY
       const gap = Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]);
       if (gap <= length * 0.02) consider(pts, layer);
     }
-  if (!best) {
-    // No boundary layer at all: take the commune outline (≥ 100 ha).
-    for (const e of doc.entities)
-      if (e.kind === 'polyline' && ADMIN_BOUNDARY_LAYER.test(compactName(e.layer)) && isClosedLine(e.points, e.closed)) {
-        const area = ringArea(e.points);
-        if (area >= 1e6 && (!best || area > (best as BoundaryCandidate).area)) best = { ring: e.points, area, layer: e.layer };
-      }
-  }
-  return best;
+  // Largest first; the sort is stable, so of equal outlines the first drawn stays.
+  return found.sort((a, b) => b.area - a.area).slice(0, 50).find((c) => accept(c.ring)) ?? null;
 }
 
 /**
@@ -251,9 +332,10 @@ export const rowKey = (drawing: string, layer: string, kind: GeomKind, color = '
 
 /**
  * The row an entity belongs to — the ONE place that decides it, shared by the mapping table, buildFeatures,
- * summaryDocument and the edit view so they never disagree. Null for entities no row covers (tables).
+ * summaryDocument and the edit view so they never disagree. Null for entities no row covers (tables, the arrows of leaders).
  */
 export function entityRowKey(drawing: string, e: CadEntity, ctx?: ColorContext): string | null {
+  if (e.kind === 'polyline' && e.leader) return null;
   const kind = KIND_OF[e.kind];
   return kind ? rowKey(drawing, e.layer, kind, rowGroup(e, ctx)) : null;
 }
@@ -293,6 +375,14 @@ export interface LayerRow {
   chained: number;
   /** L rows: open pieces that close no area (dropped when the row goes to a vùng class). */
   openLeft: number;
+  /** A / L rows: median area (m²) of the hatches, or of the closed outlines: tells houses from parcels. */
+  medianArea?: number;
+  /** L rows: length (m) of a symbol drawn over and over — nearly every line is short and exactly as long as the others. */
+  symbolLength?: number;
+  /** The drawing is a map of the waste water network: its unnamed pipes carry waste water. */
+  wasteMap?: boolean;
+  /** No planning boundary was found, and a closed outline of this layer holds this share of the hatched area: likely the boundary. */
+  likelyBoundary?: number;
   /** T rows: share of texts that are numbers (elevations). */
   numericShare: number;
   /** T rows: a few distinct texts. */
@@ -324,6 +414,14 @@ export function layerRows(drawing: string, doc: CadDocument, flags: Uint8Array, 
   let boxes: ReturnType<typeof findLabelBoxes> | null = framed ?? null;
   const colorOf = new Map(doc.layers.map((l) => [l.name, l.color]));
   const open = new Map<string, Vec2[][]>();
+  const areas = new Map<string, number[]>();
+  const lengths = new Map<string, number[]>();
+  const measure = (key: string, ring: Vec2[] | undefined) => {
+    if (!ring || ring.length < 3) return;
+    const list = areas.get(key);
+    if (list) list.push(ringArea(ring));
+    else areas.set(key, [ringArea(ring)]);
+  };
   doc.entities.forEach((e, i) => {
     const kind = KIND_OF[e.kind];
     if (!kind) return;
@@ -360,9 +458,17 @@ export function layerRows(drawing: string, doc: CadDocument, flags: Uint8Array, 
       const use = text ? landUseOf(compactName(text)) : null;
       if (use && !sameLandUse(use, r.colorMatch.landUse)) r.labelConflicts = (r.labelConflicts ?? 0) + 1;
     }
+    if (e.kind === 'polygon') measure(key, e.rings[0]);
     if (e.kind === 'polyline') {
-      if (isClosedLine(e.points, e.closed) || (PLAN_BOUNDARY_LAYER.test(compactName(e.layer)) && nearlyClosedOutline(e.points))) r.closed++;
-      else {
+      let length = 0;
+      for (let k = 1; k < e.points.length; k++) length += Math.hypot(e.points[k][0] - e.points[k - 1][0], e.points[k][1] - e.points[k - 1][1]);
+      const list = lengths.get(key);
+      if (list) list.push(length);
+      else lengths.set(key, [length]);
+      if (isClosedLine(e.points, e.closed) || (PLAN_BOUNDARY_LAYER.test(compactName(e.layer)) && nearlyClosedOutline(e.points))) {
+        r.closed++;
+        measure(key, e.points);
+      } else {
         const list = open.get(key);
         if (list) list.push(e.points);
         else open.set(key, [e.points]);
@@ -379,6 +485,12 @@ export function layerRows(drawing: string, doc: CadDocument, flags: Uint8Array, 
     const { rings, used } = chainRings(lines);
     r.chained = rings.length;
     r.openLeft = lines.length - used;
+  }
+  for (const [key, list] of areas) rows.get(key)!.medianArea = list.sort((a, b) => a - b)[list.length >> 1];
+  for (const [key, list] of lengths) {
+    if (list.length < 20) continue;
+    const median = list.sort((a, b) => a - b)[list.length >> 1];
+    if (median > 0 && median <= 60 && list.filter((l) => Math.abs(l - median) <= median * 0.05).length >= list.length * 0.8) rows.get(key)!.symbolLength = median;
   }
   return [...rows.values()].map(({ numeric, ...r }) => ({ ...r, numericShare: r.count ? numeric / r.count : 0 }));
 }

@@ -59,6 +59,7 @@ export interface SrcPolyline extends SrcCommon {
   vertices: SrcVertex[];
   closed: boolean;
   width?: number;
+  leader?: boolean;
 }
 export interface SrcCircle extends SrcCommon {
   type: 'circle';
@@ -130,6 +131,8 @@ export interface SrcText extends SrcCommon {
   vAlign: VAlign;
   /** MTEXT: size of the text block (widest line × all lines) when the file gives it. */
   box?: { w: number; h: number };
+  /** Leader text: its arrow heads. */
+  anchors?: Vec2[];
 }
 
 export interface SrcInsert extends SrcCommon {

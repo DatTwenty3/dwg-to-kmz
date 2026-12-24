@@ -60,7 +60,7 @@ function FormatTyper() {
 }
 
 export default function Landing({
-  onFile,
+  onFiles,
   busy,
   error,
   resumeName,
@@ -68,7 +68,7 @@ export default function Landing({
   panel,
   onBlankMap,
 }: {
-  onFile: (file: File) => void;
+  onFiles: (files: File[]) => void;
   /** A file is being read (the brand loader covers the page): the drop zone is disabled. */
   busy: boolean;
   error: string | null;
@@ -119,8 +119,7 @@ export default function Landing({
             setOver(false);
             if (busy) return;
             // A dropped .gdb / HoSoGIS folder arrives as one zip.
-            const [f] = await filesFromDrop(e.dataTransfer);
-            if (f) onFile(f);
+            onFiles(await filesFromDrop(e.dataTransfer));
           },
         }}
         after={
@@ -154,12 +153,13 @@ export default function Landing({
         <input
           ref={inputRef}
           type="file"
+          multiple
           accept={fileAccept}
           className="hidden"
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onFile(f);
+            const list = [...(e.target.files ?? [])];
+            if (list.length) onFiles(list);
             e.target.value = '';
           }}
         />

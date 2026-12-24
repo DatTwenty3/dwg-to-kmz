@@ -1,21 +1,25 @@
 // CAD entities (drawing coordinates, VN-2000 metres) → GIS features per TT16 class, following the mapping table.
 // Geometry conversions: hatch → vùng; closed polyline → vùng; vùng/đường → điểm (a point inside / mid-way);
 // vùng → đường (its outline); chữ → điểm (with the text as tenDoiTuong). tenDoiTuong of a vùng is the biggest
-// non-numeric text inside it (labels like "TRƯỜNG TIỂU HỌC LONG HIỆP").
+// text inside it that is the name of something fitting its land use (areaNames.ts).
 import type { CadDocument, CadEntity, Vec2 } from '@/lib/cad/types';
 import { foldVietnamese } from '@/lib/geo/provinces';
-import { chainRings, cleanRing, interiorPoint, isClosedLine, labelIn, labelIndex, lineMidpoint, nearlyClosedOutline, ringArea, ringsToPolygons } from './geometry';
-import { entityRowKey, PLAN_BOUNDARY_LAYER } from './inventory';
+import { chainRings, cleanRing, interiorPoint, isClosedLine, lineMidpoint, nearlyClosedOutline, ringArea, ringsToPolygons } from './geometry';
+import { entityRowKey } from './inventory';
 import { colorRole, hatchSymbol, type ColorContext } from './colorClass';
-import { compactName, parseTarget, type TargetPath } from './suggest';
+import { compactName, isNeutralLayer, parseTarget, PLAN_BOUNDARY_LAYER, type TargetPath } from './suggest';
 import { chainIds, layerRank, layerSurface, parseBridgeText, parseRoadText, parseRouteSign, lineForSign, roadFields, textAlong, type RoadName, type RoadText } from './roads';
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import { entryFor, reassignKey, targetOption, type MappingEntry, type ReassignEntry } from './template';
+import { areaLabels, nameOfArea, type AreaLabels } from './areaNames';
 import { mergeOverlappingAreas } from './overlap';
+import { roleById } from './roles';
 import { ROAD_LAND_NOTE } from './roadLand';
 import { fixTopology, topologyNotes } from './topology';
 import { appendixName, symbolsOfSection, WIDER_SYMBOL, type Tt16Symbol } from './tt16Symbols';
+import { parsePipeNote, pipeSizes, type PipeText } from './pipeNotes';
 import { infraNames, renameStyles } from './infraNames';
+import { adminName } from './unitNames';
 
 export type GeoJsonGeometry =
   | { type: 'Point'; coordinates: number[] }
@@ -43,6 +47,8 @@ export interface GisFeature {
   /** What says this area is its phanLoai: 2 = the user gave it to this very object, 1 = a hatch, 0 = an outline.
    *  Decides between two land uses drawn on one region (coincidentAreas). */
   evidence?: 0 | 1 | 2;
+  /** tenDoiTuong is the name of a river or canal: every piece of it keeps the name. */
+  waterName?: boolean;
 }
 
 export interface ClassData {
@@ -177,36 +183,7 @@ function stylesOf(t: Map<string, Tally>): CategoryStyle[] {
     .sort((a, b) => (a.phanLoai ?? '').localeCompare(b.phanLoai ?? '', 'vi'));
 }
 
-/** Administrative / residential unit words a label starts with → phanLoai. */
-const ADMIN_PREFIX: [RegExp, string][] = [
-  [/^(XÃ|X\.)\s*/, 'Xã'],
-  [/^(PHƯỜNG|P\.)\s*/, 'Phường'],
-  [/^(THỊ TRẤN|TT\.)\s*/, 'Thị trấn'],
-  [/^ẤP\s+/, 'Ấp'],
-  [/^KHÓM\s+/, 'Khóm'],
-  [/^THÔN\s+/, 'Thôn'],
-  [/^BẢN\s+/, 'Bản'],
-  [/^TỔ DÂN PHỐ\s+/, 'Tổ dân phố'],
-  [/^KHU PHỐ\s+/, 'Khu phố'],
-];
-
-/**
- * "ẤP TRÀ SẤT" → { name: "ẤP TRÀ SẤT", kind: "Ấp" }. Labels about several units ("XÃ A VÀ XÃ B", neighbours),
- * directions ("HƯỚNG ĐI XÃ…") and long sentences are not names.
- */
-export function adminName(raw: string): { name: string; kind: string } | null {
-  const name = raw.replace(/\s+/g, ' ').trim().normalize('NFC');
-  if (name.length < 4 || name.length > 40) return null;
-  const up = name.toLocaleUpperCase('vi');
-  if (/ VÀ |[,;:()]/.test(up) || up.split(' ').length > 7) return null;
-  for (const [re, kind] of ADMIN_PREFIX) {
-    const m = re.exec(up);
-    if (m && /\p{L}/u.test(up.slice(m[0].length))) return { name, kind };
-  }
-  return null;
-}
-
-export { labelIn, labelIndex };
+export { adminName };
 
 
 /** "+2.35", "1,8", "-0.5": a height written on the drawing (metres). */
@@ -223,13 +200,21 @@ const heightAttrs = (text: string): Record<string, number> | undefined => {
 };
 
 /** caoDo of the contour lines: the number written along each one (any drawing). */
-function heightContours(classes: Iterable<{ cls: string; features: GisFeature[] }>, drawings: DrawingInput[]): number {
+function heightContours(classes: readonly { cls: string; features: GisFeature[] }[], drawings: DrawingInput[]): number {
   const texts: (RoadText & { value: number })[] = [];
+  // A number that became a spot height of its own is no contour label.
+  const spots = new Set<string>();
+  for (const c of classes) if (c.cls === 'DiemDoCao_P') for (const f of c.features) for (const alt of f.refs ?? []) for (const [id, i] of alt) spots.add(`${id}|${i}`);
   for (const d of drawings)
     d.doc.entities.forEach((e, i) => {
-      if (e.kind !== 'text' || !d.inside[i]) return;
+      if (e.kind !== 'text' || !d.inside[i] || spots.has(`${d.id}|${i}`)) return;
       const v = heightOf(e.text);
-      if (v !== null) texts.push({ text: e.text, at: e.position, height: e.height, rotation: e.rotation, value: v });
+      if (v === null) return;
+      // The number of a contour is written on the line itself; the spot heights of the survey lie everywhere beside it
+      // and would give it "1,07". Off a contour layer only a round height (0,25 m steps) can be one.
+      const own = /dongmuc|contour|duongmuc|^dmuc/.test(compactName(e.layer));
+      if (!own && Math.abs(v * 4 - Math.round(v * 4)) > 1e-6) return;
+      texts.push({ text: e.text, at: e.position, height: e.height, rotation: e.rotation, value: v, reach: 1.6 * e.height });
     });
   let n = 0;
   if (!texts.length) return n;
@@ -237,7 +222,16 @@ function heightContours(classes: Iterable<{ cls: string; features: GisFeature[] 
     if (c.cls !== 'DuongDongMuc_L') continue;
     for (const f of c.features) {
       if (f.geometry.type !== 'MultiLineString') continue;
-      const t = texts[textAlong(f.geometry.coordinates, texts, 45)];
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const l of f.geometry.coordinates)
+        for (const [x, y] of l) {
+          if (x < b[0]) b[0] = x;
+          if (y < b[1]) b[1] = y;
+          if (x > b[2]) b[2] = x;
+          if (y > b[3]) b[3] = y;
+        }
+      const near = texts.filter((t) => t.at[0] >= b[0] - t.reach! && t.at[0] <= b[2] + t.reach! && t.at[1] >= b[1] - t.reach! && t.at[1] <= b[3] + t.reach!);
+      const t = near[textAlong(f.geometry.coordinates, near, 45)];
       if (!t) continue;
       f.attrs = { ...f.attrs, caoDo: t.value };
       n++;
@@ -318,6 +312,8 @@ function signedRoads(classes: Iterable<{ cls: string; features: GisFeature[] }>,
  * Names of the roads and bridges, from the texts written along them (any drawing: the same road is named on one map
  * only). A name also goes to the pieces of the road that continue it without a junction.
  */
+const pickFields = (from: Record<string, string>, keys: string[]) => Object.fromEntries(keys.filter((k) => k in from).map((k) => [k, from[k]]));
+
 function nameRoads(classIter: Iterable<{ db: string; cls: string; features: GisFeature[] }>, drawings: DrawingInput[]): { roads: number; bridges: number } {
   const classes = [...classIter];
   const roadTexts: (RoadText & RoadName)[] = [];
@@ -374,14 +370,15 @@ function nameRoads(classIter: Iterable<{ db: string; cls: string; features: GisF
       c.features.forEach((f, i) => {
         if (f.geometry.type !== 'MultiLineString') return;
         const r = own[i] ?? byChain.get(chain[i]);
-        const note = f.attrs?.loaiChatLieuTraiMat ? undefined : noteTexts[textAlong(f.geometry.coordinates, noteTexts)];
+        const note = f.attrs?.loaiChatLieuTraiMat && r?.width ? undefined : noteTexts[textAlong(f.geometry.coordinates, noteTexts)];
         if (!r && !note) return;
-        const fields = roadFields(c.db, { name: r?.name, rank: r?.rank, surface: r?.surface ?? note?.surface });
+        const fields = roadFields(c.db, { name: r?.name, rank: r?.rank, surface: r?.surface ?? note?.surface, width: r?.width ?? note?.width });
         if (r?.name) {
           f.tenDoiTuong = r.name.slice(0, 100);
           roads++;
         }
-        f.attrs = { ...f.attrs, ...fields };
+        // The surface of the layer (DUONG_NHUA) stands over a note near by.
+        f.attrs = { ...fields, ...f.attrs, ...(r?.surface && fields.loaiChatLieuTraiMat ? { loaiChatLieuTraiMat: fields.loaiChatLieuTraiMat } : {}), ...(fields.tenDuong ? { tenDuong: fields.tenDuong } : {}), ...(r?.rank ? { ...pickFields(fields, ['loaiDuong', 'capDuong']) } : {}) };
       });
     } else if (c.cls === BRIDGE_LINE && bridgeTexts.length) {
       for (const f of c.features) {
@@ -397,6 +394,89 @@ function nameRoads(classIter: Iterable<{ db: string; cls: string; features: GisF
     }
   }
   return { roads, bridges };
+}
+
+/** duongKinh (mm), doDoc of the pipes and drains, from the notes along them (pipeNotes.ts) on the same map. */
+function sizePipes(classes: readonly { cls: string; features: GisFeature[] }[], drawings: DrawingInput[]): { pipes: number; mixed: number; off: number } {
+  const done = { pipes: 0, mixed: 0, off: 0 };
+  const byId = new Map(drawings.map((d) => [d.id, d]));
+  const textsOf = new Map<string, PipeText[]>();
+  for (const d of drawings) {
+    const list: PipeText[] = [];
+    d.doc.entities.forEach((e, i) => {
+      if (e.kind !== 'text' || !d.inside[i]) return;
+      const n = parsePipeNote(e.text);
+      if (n) list.push({ ...n, at: e.position, height: e.height, rotation: e.rotation });
+    });
+    textsOf.set(d.id, list);
+  }
+  for (const c of classes) {
+    if (!PIPE_CLASS.test(c.cls)) continue;
+    // A pipe is read with the notes of its own map (rain and waste water run side by side on two); pipes of an xref with
+    // those of the maps of the same kind.
+    const groups = new Map<string, GisFeature[]>();
+    for (const f of c.features) {
+      const id = f.refs?.[0]?.[0]?.[0];
+      if (id !== undefined) (groups.get(id) ?? groups.set(id, []).get(id)!).push(f);
+    }
+    for (const [id, features] of groups) {
+      let texts = textsOf.get(id) ?? [];
+      const role = byId.get(id)?.color?.role;
+      if (!texts.length && role) texts = drawings.filter((d) => d.color?.role === role).flatMap((d) => textsOf.get(d.id)!);
+      if (!texts.length) continue;
+      const lines = features.map((f) => (f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : []));
+      pipeSizes(lines, texts).forEach((s, i) => {
+        if (!s) return;
+        const f = features[i];
+        const say: string[] = [];
+        if (s.diameters.length === 1) {
+          f.attrs = { ...f.attrs, duongKinh: String(s.diameters[0]), ...(s.slope !== null && /ThoatNuoc/.test(c.cls) ? { doDoc: s.slope } : {}) };
+          done.pipes++;
+        } else {
+          say.push(`Bản vẽ ghi nhiều cỡ: ${s.diameters.map((d) => `D${d}`).join(', ')}`);
+          done.mixed++;
+        }
+        if (s.length !== null) {
+          const drawn = lines[i].reduce((t, l) => t + l.reduce((u, p, k) => (k ? u + Math.hypot(p[0] - l[k - 1][0], p[1] - l[k - 1][1]) : 0), 0), 0);
+          // A line shorter than its note is one of the pieces the note covers; a longer one may hold another size.
+          if (drawn - s.length > Math.max(10, 0.1 * s.length)) {
+            say.push(`Chiều dài ghi trên bản vẽ: ${s.length} m`);
+            done.off++;
+          }
+        }
+        if (say.length) f.ghiChu = [f.ghiChu, ...say].filter(Boolean).join('; ').slice(0, 250);
+      });
+    }
+  }
+  return done;
+}
+const PIPE_CLASS = /^MangLuoi(CapNuoc|ThoatNuocMua|ThoatNuocThai)_L$/;
+
+/** The texts that can name an area of each geodatabase: from every drawing of that geodatabase (the hatches are often in an
+ *  xref, the names in its host), not only from the one the hatch is in. */
+function areaLabelsByDb(drawings: DrawingInput[], mapping: Map<string, MappingEntry>): (db: string) => AreaLabels {
+  const dbs = new Map<string, Set<string>>();
+  for (const d of drawings) dbs.set(d.id, new Set(d.color ? [roleById(d.color.role).db ?? ''] : []));
+  for (const [key, m] of mapping) if (m.target) dbs.get(key.split('\u0001')[0])?.add(parseTarget(m.target)?.db ?? '');
+  const made = new Map<string, AreaLabels>();
+  return (db) => made.get(db) ?? made.set(db, areaLabels(drawings.filter((d) => dbs.get(d.id)!.has(db)))).get(db)!;
+}
+
+/** tenDoiTuong (and what else the text says, in ghiChu) of the areas, from the text that names each (areaNames.ts). */
+function nameAreas(classes: readonly { db: string; dataset: string; cls: string; geom: string; features: GisFeature[] }[], labelsOf: (db: string) => AreaLabels): void {
+  for (const c of classes) {
+    if (c.geom !== 'A' || c.dataset === 'ViTriRanhGioi' || /GiaoThong/.test(c.cls)) continue;
+    const labels = labelsOf(c.db);
+    for (const f of c.features) {
+      if (f.geometry.type !== 'MultiPolygon' || f.ghiChu === ROAD_LAND_NOTE) continue;
+      const land = c.cls === 'ChucNangSuDungDat_A' ? (f.landUse ?? f.phanLoai ?? '') : /Song|MatNuoc|^Ho/.test(c.cls) ? 'mặt nước' : null;
+      const n = nameOfArea(labels, f.geometry.coordinates as Vec2[][][], land);
+      // A river cut by its bridges is that river in every piece.
+      if (n?.name || !f.waterName) f.tenDoiTuong = n?.name ?? null;
+      f.waterName = !!n?.water || undefined;
+      if (n?.note) f.ghiChu ??= n.note;
+    }
+  }
 }
 
 export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, MappingEntry>, o: BuildOptions): BuildResult {
@@ -440,8 +520,9 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
   };
 
   for (const d of drawings) {
-    let labels: ReturnType<typeof labelIndex> | null = null;
-    const label = (poly: Vec2[][]) => labelIn((labels ??= labelIndex(d)), poly);
+    let labels: AreaLabels | null = null;
+    /** Name written in a symbol that becomes a point. Areas get theirs below, once all are read. */
+    const label = (poly: Vec2[][]) => nameOfArea((labels ??= areaLabels([d])), [poly], null)?.name ?? null;
     const pieces = new Map<string, { c: ReturnType<typeof classOf>; base: { phanLoai: string | null; ghiChu: string | null }; lines: Vec2[][]; index: number[] }>();
     d.doc.entities.forEach((e, i) => {
       if (!d.inside[i]) return;
@@ -473,8 +554,10 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
           if (ring) polys = [[ring]];
         }
         if (!polys.length) return;
-        const evidence = o.reassign?.has(reassignKey(d.id, i)) ? 2 : e.kind === 'polygon' ? 1 : 0;
-        add(c, { ...base, refs, evidence, tenDoiTuong: c.dataset === 'ViTriRanhGioi' ? null : label(polys[0]), geometry: { type: 'MultiPolygon', coordinates: polys.map((p) => p.map(closeRing)) } });
+        // A fill left on layer "0" under another of the same shape (An Phú Tân: 42 ha of old aquaculture colour beneath the
+        // hatch of the farmland layer) is not what the drawing shows.
+        const evidence = o.reassign?.has(reassignKey(d.id, i)) ? 2 : e.kind === 'polygon' && !isNeutralLayer(compactName(e.layer)) ? 1 : 0;
+        add(c, { ...base, refs, evidence, tenDoiTuong: null, geometry: { type: 'MultiPolygon', coordinates: polys.map((p) => p.map(closeRing)) } });
       } else if (c.geom === 'L') {
         let lines: Vec2[][] = [];
         if (e.kind === 'polyline') lines = [e.closed && !isClosedLine(e.points, false) ? [...e.points, e.points[0]] : e.points];
@@ -513,24 +596,39 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
           ...base,
           refs: [members[r].map((m): SourceRef => [d.id, index[m]])],
           evidence: 0,
-          tenDoiTuong: c.dataset === 'ViTriRanhGioi' ? null : label([ring]),
+          tenDoiTuong: null,
           geometry: { type: 'MultiPolygon', coordinates: [[closeRing(ring)]] },
         }),
       );
     }
   }
 
-  const heights = heightContours(byTarget.values(), drawings);
+  // Before overlapping areas are united: two parcels of different names stay two.
+  const labelsOf = areaLabelsByDb(drawings, mapping);
+  nameAreas([...byTarget.values()], labelsOf);
+
+  const heights = heightContours([...byTarget.values()], drawings);
   if (heights) notes.push(`Ghi cao độ cho ${heights} đường đồng mức theo số viết dọc đường`);
   const named = nameRoads(byTarget.values(), drawings);
   if (named.roads) notes.push(`Đặt tên cho ${named.roads} đoạn đường theo chữ viết dọc tuyến`);
+  const sized = sizePipes([...byTarget.values()], drawings);
+  if (sized.pipes) notes.push(`Ghi đường kính cho ${sized.pipes} tuyến ống, cống theo chữ viết dọc tuyến`);
+  if (sized.mixed) notes.push(`${sized.mixed} tuyến ống, cống có nhiều cỡ trên một nét: để trống đường kính, ghi các cỡ vào ghiChu — cần xem lại`);
+  if (sized.off) notes.push(`${sized.off} tuyến ống, cống dài hơn chiều dài ghi trên bản vẽ quá 10 % (cỡ ống có thể chỉ đúng một phần) — nên đối chiếu, xem ghiChu`);
   if (named.bridges) notes.push(`Đặt tên cho ${named.bridges} cầu theo chữ trên bản vẽ`);
 
   // Tên đơn vị hành chính: read from the texts themselves ("ẤP TRÀ SẤT", "X. HÀM GIANG"), whatever their layer —
   // drawings put them on general text layers. One point per name (the biggest label), inside the planning area.
   const adminPath = 'QuyHoach/ViTriRanhGioi/TenDonViHanhChinh_P';
   const adminCls = classOf(adminPath);
-  const taken = new Set(adminCls.features.map((f) => foldVietnamese(f.tenDoiTuong ?? '')));
+  const taken = new Set<string>();
+  // The label of one unit is often written several times (one per map, or along its boundary): the first stays.
+  adminCls.features = adminCls.features.filter((f) => {
+    const key = foldVietnamese(f.tenDoiTuong ?? '');
+    if (key && taken.has(key)) return false;
+    taken.add(key);
+    return true;
+  });
   const found = new Map<string, { name: string; kind: string; at: Vec2; height: number; ref: SourceRef | null }>();
   for (const d of drawings)
     d.doc.entities.forEach((e, i) => {
@@ -561,6 +659,9 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
       notes.push('Ranh giới quy hoạch lấy từ đường ranh lập quy hoạch tìm thấy trong bản vẽ');
     }
   }
+  if (!o.boundary && !byTarget.get(ranhPath)?.features.length)
+    notes.push('Không tìm thấy ranh lập quy hoạch: dữ liệu không được cắt theo ranh, ô chú giải và khung tên có thể lẫn vào — ghép layer ranh vào lớp RanhGioiQuyHoach_A rồi xuất lại');
+
   // The same boundary belongs to the existing-state database too.
   const hasHienTrang = [...byTarget.values()].some((c) => c.db === 'HienTrang' && c.dataset !== 'ViTriRanhGioi' && c.features.length);
   if (hasHienTrang)
@@ -601,6 +702,8 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
   // both, and the check after writing found them (Ngũ Lạc: 347 doubled roads).
   if (o.topology !== false) {
     notes.push(...topologyNotes(fixTopology(all, o.boundary)));
+    // A parcel cut in pieces: only the one the name stands in keeps it.
+    nameAreas(all, labelsOf);
     // Road land the fix added gets a category of its own in the QGIS project.
     for (const c of all) {
       const added = c.features.filter((f) => f.ghiChu === ROAD_LAND_NOTE);

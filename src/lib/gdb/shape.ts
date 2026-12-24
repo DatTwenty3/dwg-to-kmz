@@ -202,6 +202,19 @@ const POLYGON = new Set([5, 15, 19, 25, 51]);
 const HAS_Z = new Set([9, 10, 11, 13, 15, 18, 19, 20]);
 const HAS_M = new Set([11, 13, 15, 18, 21, 23, 25, 28]);
 
+/** True when a row has no shape: no blob, or one without a point (told apart without decoding the vertices). */
+export function isEmptyShape(blob: Uint8Array | null): boolean {
+  if (!blob?.length) return true;
+  try {
+    const r = new Reader(blob);
+    const base = r.varuint() & 0xff;
+    if (POINT.has(base)) return r.varuint() === 0 && r.varuint() === 0;
+    return (MULTIPOINT.has(base) || LINE.has(base) || POLYGON.has(base)) && r.varuint() === 0;
+  } catch {
+    return false; // broken, not empty
+  }
+}
+
 /** Decodes one shape blob; null for empty / unsupported (multipatch) shapes. */
 export function decodeShape(blob: Uint8Array, g: GeomParams): Shape | null {
   const r = new Reader(blob);

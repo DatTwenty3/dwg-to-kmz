@@ -30,6 +30,8 @@ export interface ExportOptions {
   layers?: string[];
   textAsLabels: boolean;
   tableAsHtml: boolean;
+  /** Write the attributes of the objects (name + ExtendedData); default on. */
+  attributes?: boolean;
 }
 
 export interface KmlBuildResult {
@@ -163,6 +165,9 @@ class StyleRegistry {
 
 const CLAMP = '<altitudeMode>clampToGround</altitudeMode>';
 
+/** Kept by ArcGIS itself, meaningless elsewhere. */
+const SYSTEM_FIELD = /^(shape(_length|_area|_leng)?|objectid|fid)$/i;
+
 class Writer {
   out: string[] = [];
   placemarks = 0;
@@ -182,6 +187,29 @@ class Writer {
     this.placemarks++;
   }
 
+  /** <name> and <ExtendedData> of an object that has attributes. A point gets no name: it would become a label on the map. */
+  private info(e: { attrs?: [string, string][] }, named = true): string {
+    if (!e.attrs?.length || this.opts.attributes === false) return '';
+    const fields = e.attrs.filter(([k, v]) => v !== '' && !SYSTEM_FIELD.test(k));
+    const get = (k: string) => fields.find(([f]) => f === k)?.[1];
+    const name = named ? (get('tenDoiTuong') ?? get('Tên') ?? get('phanLoai')) : undefined;
+    const data = fields.filter(([k]) => k !== 'Tên' && k !== 'Mô tả');
+    const about = get('Mô tả');
+    return (
+      (name ? `<name>${escapeXml(name.normalize('NFC'))}</name>` : '') +
+      (about ? `<description>${cdata(htmlLines(about.normalize('NFC')))}</description>` : '') +
+      (data.length ? `<ExtendedData>${data.map(([k, v]) => `<Data name="${escapeXml(k)}"><value>${escapeXml(v.normalize('NFC'))}</value></Data>`).join('')}</ExtendedData>` : '')
+    );
+  }
+
+  /** Opening of a placemark, in the order KML asks for: name, description, styleUrl, ExtendedData. */
+  private head(e: { attrs?: [string, string][] }, styleId: string, named = true): string[] {
+    const info = this.info(e, named);
+    const at = info.indexOf('<ExtendedData>');
+    const [first, data] = at < 0 ? [info, ''] : [info.slice(0, at), info.slice(at)];
+    return ['<Placemark>', first, '<styleUrl>#', styleId, '</styleUrl>', data];
+  }
+
   polyline(e: PolylineEntity): void {
     const closed = e.closed && e.points.length >= 3;
     const cs = e.points.length >= 2 ? coordList(e.points, closed) : null;
@@ -190,7 +218,7 @@ class Writer {
       return;
     }
     this.out.push(
-      '<Placemark><styleUrl>#', this.styles.line(e.color, e.width, this.widths.get(e.layer)), '</styleUrl><LineString><tessellate>1</tessellate>',
+      ...this.head(e, this.styles.line(e.color, e.width, this.widths.get(e.layer))), '<LineString><tessellate>1</tessellate>',
       CLAMP, '<coordinates>', cs, '</coordinates></LineString></Placemark>\n',
     );
     this.placemarks++;
@@ -215,7 +243,7 @@ class Writer {
       return;
     }
     const o = this.out;
-    o.push('<Placemark><styleUrl>#', this.styles.poly(e.color, e.fillOpacity, this.widths.get(e.layer)), '</styleUrl><Polygon><tessellate>1</tessellate>', CLAMP);
+    o.push(...this.head(e, this.styles.poly(e.color, e.fillOpacity, this.widths.get(e.layer))), '<Polygon><tessellate>1</tessellate>', CLAMP);
     o.push('<outerBoundaryIs><LinearRing><coordinates>', rings[0], '</coordinates></LinearRing></outerBoundaryIs>');
     for (let i = 1; i < rings.length; i++) {
       o.push('<innerBoundaryIs><LinearRing><coordinates>', rings[i], '</coordinates></LinearRing></innerBoundaryIs>');
@@ -229,7 +257,10 @@ class Writer {
       this.skipped++;
       return;
     }
-    this.pointPlacemark(this.styles.point(e.color), e.position, null, null);
+    const info = this.info(e, false);
+    if (!info) return this.pointPlacemark(this.styles.point(e.color), e.position, null, null);
+    this.out.push(...this.head(e, this.styles.point(e.color), false), '<Point>', CLAMP, '<coordinates>', coord(e.position), '</coordinates></Point></Placemark>\n');
+    this.placemarks++;
   }
 
   text(e: TextEntity): void {

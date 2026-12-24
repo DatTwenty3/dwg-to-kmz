@@ -38,8 +38,8 @@ export const DEFAULT_FONT_FAMILY = 'Roboto, Arial, sans-serif';
 
 export interface BuildLayersOptions {
   visibleLayers: Set<string>;
-  /** Handle of the entity to highlight (selected in the popup). */
-  highlightHandle?: string;
+  /** Handle(s) of the entities to highlight (selected in the popup). */
+  highlightHandle?: string | readonly string[];
   /** Resolved, loaded font family for TextLayer (see resolveFontFamily in components). */
   fontFamily?: string;
   /** Cap-height threshold in pixels below which text is hidden (default 4). */
@@ -546,8 +546,9 @@ export function buildLayers(doc: CadDocument, opts: BuildLayersOptions): Layer[]
 
 function highlightLayers(doc: CadDocument, opts: BuildLayersOptions): Layer[] {
   if (!opts.highlightHandle) return [];
-  const refs = prepareDocument(doc).byHandle.get(opts.highlightHandle);
-  if (!refs || refs.length === 0) return [];
+  const byHandle = prepareDocument(doc).byHandle;
+  const refs = [opts.highlightHandle].flat().flatMap((h) => byHandle.get(h) ?? []);
+  if (refs.length === 0) return [];
   const paths: Vec2[][] = [];
   const points: Vec2[] = [];
   for (const r of refs) {

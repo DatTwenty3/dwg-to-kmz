@@ -25,7 +25,21 @@ function scalesIn(texts: string[]): number[] {
 
 /** Mục from the title(s) of the drawings: "QUY HOẠCH CHUNG XÃ …" → 7, "QUY HOẠCH PHÂN KHU …" → 4, … */
 export function sectionFromTitles(texts: string[]): SectionChoice {
-  const titles = texts.filter((t) => t.length <= 300).map((t) => foldVietnamese(t).replace(/\s+/g, ' ').trim());
+  // The line that names the plan itself: "…theo quy hoạch chi tiết khu trung tâm" and "RANH QUY HOẠCH PHÂN KHU ĐÃ DUYỆT"
+  // are notes about other plans. When several lines start so, the one naming the most (the title block repeats it).
+  const lines = texts
+    .filter((t) => t.length <= 300)
+    .map((t) => foldVietnamese(t).replace(/\s+/g, ' ').trim())
+    .map((t) => /^(?:(?:ten )?(?:do an|cong trinh|du an|ho so|nhiem vu)\s*|lap |dieu chinh (?:cuc bo |tong the |mo rong )?)*(quy hoach (?:chung|phan khu|chi tiet)\b.*)$/.exec(t)?.[1] ?? '')
+    .filter(Boolean);
+  const kinds = new Map<string, number>();
+  for (const t of lines) {
+    const k = /^quy hoach (chung|phan khu|chi tiet)/.exec(t)![1];
+    // A line with "tỉnh …" / "đến năm …" is a title, not a legend entry.
+    kinds.set(k, (kinds.get(k) ?? 0) + (/ tinh | thanh pho | den nam |^quy hoach (?:chung|phan khu|chi tiet) (?:xay dung )?(?:xa|phuong|thi tran|dac khu) /.test(`${t} `) ? 3 : 1));
+  }
+  const kind = [...kinds].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const titles = lines.filter((t) => t.startsWith(`quy hoach ${kind}`));
   const hit = (re: RegExp) => titles.find((t) => re.test(t));
   const as = (section: number, why: string): SectionChoice => ({ section, why, source: 'title' });
 

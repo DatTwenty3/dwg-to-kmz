@@ -305,7 +305,8 @@ export interface MaHoSoParts {
 /** <Mã ĐVHC 2 số><QHC|QPK|QCT><x 1 số><xx 2 số><xxxx 4 số>, vd. 04QHC0010001. Null nếu sai mẫu. */
 export function parseMaHoSo(v: string): MaHoSoParts | null {
   const m = /^(\d{2})(QHC|QPK|QCT)(\d)(\d{2})(\d{4})$/.exec(v.trim());
-  if (!m) return null;
+  // A province that does not exist makes the code as wrong as a missing digit does.
+  if (!m || !PROVINCE_CODES[m[1]]) return null;
   return {
     province: m[1],
     provinceName: PROVINCE_CODES[m[1]] ?? null,
@@ -341,7 +342,7 @@ const QH_ADJUST: Record<string, string> = { '0': 'lập lần đầu', '1': 'đi
  */
 export function parseMaThongTin(v: string): MaThongTinParts | null {
   const m = /^(\d{2})(\d{2})([1-4])([1-5])([0-2])(\d{5})$/.exec(v.trim());
-  if (!m) return null;
+  if (!m || !PROVINCE_CODES[m[1]]) return null;
   return { province: m[1], provinceName: PROVINCE_CODES[m[1]] ?? null, year: 2000 + Number(m[2]), level: m[3], kind: m[4], adjust: m[5], serial: m[6] };
 }
 

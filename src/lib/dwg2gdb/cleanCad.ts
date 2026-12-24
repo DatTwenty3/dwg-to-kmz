@@ -201,6 +201,8 @@ function entityBox(e: CadEntity): [number, number, number, number] | null {
 }
 
 // Layers that are not the plan: the cadastral base, survey remains, plotting leftovers.
+/** The arrows of the leaders, drawn from the head to the text (areaNames.ts finds the text again by the end of the line). */
+const LEADER_LAYER = 'KYHIEU_Duongdan';
 const JUNK_LAYER = /giaithua|ghepmanh|^audit|^ks|spm_?map|defpoints|viewport|^layer\d*$|^(0|1|2|3)$|^kyhieu$|^plin|^pline/;
 // Facility pictograms the planning office drew on purpose (schools, markets…): content, kept apart.
 /** Survey layer of the bridges and culverts ("KS_CAU-CONG"): the only trace of them, so no junk. */
@@ -566,6 +568,7 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
       if (e.kind === 'table') return { drop: 'bảng — không có trong Phụ lục I' };
       if (e.kind === 'polyline' && (e.points.length < 2 || new Set(e.points.map((q) => `${q[0].toFixed(3)},${q[1].toFixed(3)}`)).size < 2)) return { drop: 'nét suy biến (một điểm)' };
       if (e.kind === 'polygon' && !(e.rings[0] && e.rings[0].length > 2 && ringArea(e.rings[0]) > 0.05)) return { drop: 'vùng suy biến (diện tích ≈ 0)' };
+      if (e.kind === 'polyline' && e.leader) return inside ? { layer: LEADER_LAYER, color: aciHex(8), why: 'đường dẫn của chữ chú thích (mũi tên chỉ công trình) — web app đọc tên công trình theo đầu mũi tên' } : { drop: 'đường dẫn chú thích ngoài ranh' };
       // Geometry says it before any decision by layer: a decision sends layer 0 to the base, but its leader lines are not base.
       if (isLeaderLine(e, boundary)) return { drop: 'đường dẫn chú thích (nét thẳng vuông góc khung giấy, kéo từ địa điểm ra ô ghi chú ngoài ranh)' };
       const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && (!o.ifColor || o.ifColor.toLowerCase() === (e.color ?? '').toLowerCase()) && matchesLayer(o.layer, e.layer) && matchesSize(o, e));

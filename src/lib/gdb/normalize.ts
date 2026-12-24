@@ -11,7 +11,7 @@
 //   - every required feature dataset AND every template class is created (empty when there is no data);
 //   - maThongTinQH / maHoSoQH are entered once for the whole submission; maDoiTuong = <maHoSoQH>-<class>-<OBJECTID>;
 //   - the coordinate system is the one of the data (its KTT), named like the template ("VN-2000_TM-3_105-30").
-import type { UnreadableClass } from './unreadable';
+import { brokenRowsText, type UnreadableClass } from './unreadable';
 import type { GdbCatalog, GdbClass } from './catalog';
 import { parseSr } from './check';
 import { PLACE_CLASS, PLACE_FIELD } from './planPlace';
@@ -146,6 +146,8 @@ function codeValues(db: string, outName: string, o: NormalizeOptions): Record<st
 function defaultValue(db: string, field: string, geom: GeomCode): string | null {
   if (field === 'trangThaiQuyHoach') return db === 'QuyHoach' ? lit('2') : db === 'HienTrang' ? lit('1') : null;
   if (field === 'dienTich' && geom === 'A') return 'OGR_GEOM_AREA';
+  // "Diện tích khu quy hoạch (ha)" of the planning boundary.
+  if (field === 'dienTichQH' && geom === 'A') return 'OGR_GEOM_AREA / 10000';
   return null;
 }
 
@@ -325,6 +327,7 @@ export function planNormalization(sources: NormalizeSource[], o: NormalizeOption
   const leaveOut = (out: string, src: NormalizeSource | null): Set<string> => {
     const bad = (src?.catalog.classes ?? []).filter((c) => c.error);
     for (const c of bad) unreadable.push({ db: out, cls: c.name, rows: c.errorRows ?? null, reason: c.error! });
+    for (const c of src?.catalog.classes ?? []) if (!c.error && c.badRows?.size) unreadable.push({ db: out, cls: c.name, rows: c.badRows.size, reason: brokenRowsText(c), partly: true });
     const tables = src?.catalog.tables ?? [];
     if (tables.length)
       notes.push(`${out}: ${tables.length} bảng không có hình học (bảng dữ liệu, tệp đính kèm) không được chép sang: ${tables.slice(0, 8).map((t) => t.name).join(', ')}${tables.length > 8 ? '…' : ''} — lấy lại từ file gốc nếu cần`);

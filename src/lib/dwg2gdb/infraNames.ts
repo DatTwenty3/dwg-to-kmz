@@ -236,6 +236,7 @@ export function muc8Name(cls: string, label: string, attrs: Record<string, strin
     case 'MangLuoiThoatNuocMua_L':
       if (/nap dan/.test(t)) return { phanLoai: 'Mương có nắp đan', set: { loaiCongThoatNuoc: { domain: 'LoaiCongThoatNuocMua', value: 'Mương nắp đan' } } };
       if (/muong/.test(t)) return { phanLoai: 'Mương hở', set: { loaiCongThoatNuoc: { domain: 'LoaiCongThoatNuocMua', value: 'Mương hở' } } };
+      if (/cong (qua duong|giao thong)/.test(t)) return { phanLoai: 'Cống ngầm thoát nước mưa', set: { loaiCongThoatNuoc: { domain: 'LoaiCongThoatNuocMua', value: 'Cống qua đường' } } };
       return { phanLoai: 'Cống ngầm thoát nước mưa' };
     case 'MangLuoiThoatNuocThai_L':
       return { phanLoai: /co ap|ap luc/.test(t) ? 'Cống ngầm có áp' : 'Cống ngầm thoát nước thải' };
@@ -287,6 +288,7 @@ export function muc8Name(cls: string, label: string, attrs: Record<string, strin
       return placeName(label, String(attrs.tenDoiTuong ?? ''));
     case 'CongTrinhCBKT_P':
       if (/mieng xa|cua xa/.test(t)) return { phanLoai: 'Miệng xả', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Miệng xả' } } };
+      if (/cong qua duong/.test(t)) return { phanLoai: 'Cống qua đường', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Cống qua đường' } } };
       if (!/ho ga|gieng thu/.test(t)) return null;
       return { phanLoai: 'Giếng thu', set: { loaiCongTrinh: { domain: 'CongTrinhChuanBiKyThuat', value: 'Giếng thu' } } };
     default:

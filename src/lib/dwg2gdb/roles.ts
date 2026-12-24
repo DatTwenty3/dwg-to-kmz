@@ -160,11 +160,26 @@ const ABBREV: Record<string, string> = {
   cbkt: 'chuan bi ky thuat',
   ttll: 'thong tin lien lac',
   sodovitri: 'so do vi tri',
+  landuse: 'su dung dat',
+};
+/** Two letters that name a network only right after "QH" / "HT" ("QH-GT", "HT CN", "QH07 CD"): alone they can be anything. */
+const AFTER_KIND: Record<string, string> = {
+  gt: 'giao thong',
+  cd: 'cap dien',
+  cn: 'cap nuoc',
+  tn: 'thoat nuoc',
+  tnm: 'thoat nuoc mua',
+  tnt: 'thoat nuoc thai',
+  cgdd: 'giao thong chi gioi duong do',
 };
 
 /** Words offices glue together in file names ("2.HIENTRANGHAMGIANG", "6.BĐINHHUONG-GIAOTHONG"). */
 const GLUED: [RegExp, string][] = [
   [/bdsdd/g, ' ban do su dung dat '],
+  // "QHSDD", "HTSDD-2025", "QHCD": the kind and the theme in one word.
+  [/(^|[^a-z])(qh|ht)(sdd|htkt|gt|cd|cn|tnm|tnt|tn|ttll|cgdd|cbkt)(?![a-z])/g, '$1$2 $3 '],
+  [/sudungdat/g, ' su dung dat '],
+  [/hatangkythuat/g, ' ha tang ky thuat '],
   [/hientrang/g, ' hien trang '],
   [/dinhhuong/g, ' dinh huong '],
   [/khonggian/g, ' khong gian '],
@@ -179,10 +194,13 @@ const GLUED: [RegExp, string][] = [
 export function expandFileName(folded: string): string {
   if (/^nen\b(?! dia hinh)/.test(folded)) return folded;
   for (const [re, to] of GLUED) folded = folded.replace(re, to);
-  return folded
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-    .map((t, i) => (i === 0 && t === 'ht' ? 'hien trang' : (ABBREV[t] ?? t)))
+  const tokens = folded.split(/[^a-z0-9]+/).filter(Boolean);
+  return tokens
+    .map((t, i) => {
+      if (t === 'ht' && (i === 0 || /^(sdd|htkt|gt|cd|cn|tnm|tnt|tn|ttll|cgdd)$/.test(tokens[i + 1] ?? ''))) return 'hien trang';
+      if (/^(qh|ht)\d*$/.test(tokens[i - 1] ?? '') && AFTER_KIND[t]) return AFTER_KIND[t];
+      return ABBREV[t] ?? t;
+    })
     .join(' ');
 }
 
@@ -201,9 +219,23 @@ export function guessRole(fileName: string, texts: string[]): RoleGuess {
   })();
   // Xref / frame files are named so by habit; their content has no title.
   if (/^(xr|xref|xred)\b|^x ?r /.test(fname) || /^khung\b|khung ten|khung fix/.test(fname)) return { role: 'xref', title, year };
-  for (const src of [title ? foldVietnamese(title) : null, fname]) {
-    if (!src) continue;
-    for (const [re, role] of RULES) if (re.test(src)) return { role, title, year };
-  }
+  const kindOf = (src: string) => RULES.find(([re]) => re.test(src))?.[1] ?? null;
+  const role = (title && kindOf(foldVietnamese(title))) || kindOf(fname);
+  if (role) return { role, title, year };
+  // "BẢN VẼ QUY HOẠCH SỬ DỤNG ĐẤT", "TỔNG MẶT BẰNG SỬ DỤNG ĐẤT": only when neither the title nor the name says, and only
+  // the words a theme is known by ("BẢN VẼ: QH-05", "MẶT BẰNG TẦNG 1" name nothing).
+  const other = findOtherTitle(texts);
+  if (other) return { role: kindOf(foldVietnamese(other))!, title: title ?? other, year: year ?? yearOf(foldVietnamese(other)) };
   return { role: 'other', title, year };
+}
+
+function findOtherTitle(texts: string[]): string | null {
+  let best: string | null = null;
+  for (const t of texts) {
+    const one = t.replace(/\s+/g, ' ').trim();
+    const f = foldVietnamese(one);
+    if (one.length > 140 || !/^(ban ve|(quy hoach )?(tong )?mat bang|quy hoach (?!chung|phan khu|chi tiet))\b/.test(f) || !RULES.some(([re]) => re.test(f))) continue;
+    if (!best || one.length > best.length) best = one;
+  }
+  return best;
 }

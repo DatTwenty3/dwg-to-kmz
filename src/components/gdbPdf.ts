@@ -2,6 +2,7 @@
 // Báo cáo PDF kết quả kiểm tra CSDL GIS theo Thông tư 16/2025/TT-BXD — tạo ngay trên trình duyệt (jsPDF + autotable,
 // tải động khi bấm xuất). Chữ tiếng Việt dùng Be Vietnam Pro (TTF trong public/fonts, OFL) vì font chuẩn của PDF
 // không có dấu tiếng Việt. Mỗi trang có logo + LEDAT-GIS / GEOSPATIAL SOLUTIONS ở đầu và số trang ở chân.
+import { landTable, type LandBalance } from '@/lib/gdb/landBalance';
 import type { jsPDF } from 'jspdf';
 import type { ClassReport, GdbReport, Level, Status, SubmissionReport } from '@/lib/gdb/check';
 import { rowsFor } from '@/lib/gdb/rows';
@@ -65,6 +66,10 @@ const srText = (c: { sr: { vn2000: boolean; name: string; lon0: number | null; z
 export interface PdfOptions {
   /** Include "Ghi chú" (reference classes not present) in the issue lists. */
   includeInfo?: boolean;
+  /** What was found of the topology, or that it was not checked. */
+  topology?: string;
+  /** Hectares per land use. */
+  land?: LandBalance | null;
 }
 
 export async function buildGdbPdf(rep: SubmissionReport, opts: PdfOptions = {}): Promise<{ blob: Blob; fileName: string }> {
@@ -180,6 +185,7 @@ export async function buildGdbPdf(rep: SubmissionReport, opts: PdfOptions = {}):
           ? `${maTT}${pTT ? ` (${describeMaThongTin(pTT)})` : ' — sai mẫu 12 chữ số'}${rep.maThongTin.length > 1 ? ` · và ${rep.maThongTin.length - 1} giá trị khác` : ''}`
           : '— chưa nhập —',
       ],
+      ['Topology', opts.topology ?? 'chưa kiểm'],
       ['Kết luận', errors ? `CHƯA ĐẠT — ${fmt(errors)} lỗi cần sửa, ${fmt(warnings)} mục cần xem lại` : `ĐẠT${warnings ? ` — ${fmt(warnings)} mục cần xem lại` : ''}`],
     ],
     didParseCell: (d) => {
@@ -247,6 +253,24 @@ export async function buildGdbPdf(rep: SubmissionReport, opts: PdfOptions = {}):
       columnStyles: { 0: { cellWidth: 20 } },
       didParseCell: (d) => {
         if (d.section === 'body' && d.column.index === 0) d.cell.styles.textColor = LEVEL[rep.issues[d.row.index].level].tone;
+      },
+    });
+  }
+
+  if (opts.land) {
+    const t = landTable(opts.land);
+    y = heading('Cơ cấu sử dụng đất', lastY() + 8);
+    autoTable(doc, {
+      ...tableDefaults,
+      startY: y,
+      head: [t.head],
+      body: [...t.body.map((r, i) => [t.flags[i] ? `${r[0]}\n${t.flags[i]}` : r[0], ...r.slice(1)]), ...t.foot],
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } },
+      didParseCell: (d) => {
+        if (d.section === 'head' && d.column.index) d.cell.styles.halign = 'right';
+        if (d.section !== 'body') return;
+        if (d.row.index === t.body.length) d.cell.styles.fontStyle = 'bold';
+        if (t.flags[d.row.index]) d.cell.styles.textColor = TONE.warn;
       },
     });
   }

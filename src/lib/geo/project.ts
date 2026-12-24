@@ -145,7 +145,7 @@ export function projectDocument(doc: CadDocument, crs: CrsOptions): CadDocument 
           dropped++;
           break;
         }
-        entities.push({ ...e, position, height: e.height / s, rotation: drawingRotation(inv, e.position, position, e.rotation) });
+        entities.push({ ...e, position, height: e.height / s, rotation: drawingRotation(inv, e.position, position, e.rotation), ...(e.anchors ? { anchors: e.anchors.map(tp).filter((a) => a !== null) } : {}) });
         break;
       }
       case 'table': {

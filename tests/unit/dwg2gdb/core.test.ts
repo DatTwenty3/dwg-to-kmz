@@ -81,7 +81,7 @@ const sdd = doc([
   line('BV_Rg_Lapquyhoach', sq(X0, Y0, 4000), true),
   poly('DAT_XD_Khudancu', sq(X0 + 100, Y0 + 100, 200), '#7f7f3f'), // số 57 = đất ở
   poly('DAT_NN_Tronglua', sq(X0 + 1000, Y0 + 1000, 500)),
-  text('G-CHU', 'TRƯỜNG TIỂU HỌC LONG HIỆP', [X0 + 200, Y0 + 200], 8),
+  text('G-CHU', 'KHU DÂN CƯ LONG HIỆP', [X0 + 200, Y0 + 200], 8),
   text('G-CHU', 'nhỏ', [X0 + 150, Y0 + 150], 2),
   text('TEXT', 'BẢN ĐỒ QUY HOẠCH SỬ DỤNG ĐẤT ĐẾN NĂM 2050', [X0 + 6000, Y0], 30),
   text('TEXT', 'XÃ LONG HIỆP, TỈNH VĨNH LONG', [X0 + 6000, Y0 + 100], 20),
@@ -233,7 +233,7 @@ describe('boundary, inventory and features', () => {
     const cls = (t: string) => built.classes.find((c) => c.target === t);
     const lu = cls('QuyHoach/QuyHoachSuDungDat/ChucNangSuDungDat_A')!;
     expect(lu.features).toHaveLength(2);
-    expect(lu.features[0]).toMatchObject({ tenDoiTuong: 'TRƯỜNG TIỂU HỌC LONG HIỆP', phanLoai: 'Đất ở', ghiChu: 'Nguồn: QH06.dwg · DAT_XD_Khudancu' });
+    expect(lu.features[0]).toMatchObject({ tenDoiTuong: 'KHU DÂN CƯ LONG HIỆP', phanLoai: 'Đất ở', ghiChu: 'Nguồn: QH06.dwg · DAT_XD_Khudancu' });
     expect(lu.features[0].geometry.type).toBe('MultiPolygon');
     expect(cls('QuyHoach/ViTriRanhGioi/RanhGioiQuyHoach_A')!.features).toHaveLength(1);
     expect(cls('QuyHoach/ViTriRanhGioi/RanhGioiQuyHoach_A')!.features[0].tenDoiTuong).toBeNull();
@@ -369,7 +369,11 @@ describe('administrative unit names', () => {
     expect(adminName('ẤP TRÀ SẤT')).toEqual({ name: 'ẤP TRÀ SẤT', kind: 'Ấp' });
     expect(adminName('X. HÀM GIANG')).toEqual({ name: 'X. HÀM GIANG', kind: 'Xã' });
     expect(adminName('Xã Trà Cú')).toEqual({ name: 'Xã Trà Cú', kind: 'Xã' });
-    expect(adminName('KHÓM 3')).toBeNull(); // no letters after the unit word
+    expect(adminName('KHÓM 3')).toEqual({ name: 'KHÓM 3', kind: 'Khóm' });
+    expect(adminName('ẤP 12B')).toEqual({ name: 'ẤP 12B', kind: 'Ấp' });
+    expect(adminName('XÓM CHÙA')?.kind).toBe('Xóm');
+    expect(adminName('BẢN MƯỜNG')?.kind).toBe('Bản');
+    for (const t of ['ẤP', 'P. 7', 'KHÓM 1234', 'BẢN ĐỒ VỊ TRÍ', 'BẢN VẼ SỐ 5', 'LÀNG NGHỀ GỐM', 'KHÓM 3 VÀ KHÓM 4']) expect(adminName(t), t).toBeNull();
     expect(adminName('XÃ NHỊ TRƯỜNG VÀ\nXÃ TẬP SƠN')).toBeNull();
     expect(adminName('HƯỚNG ĐI\nXÃ NHỊ TRƯỜNG')).toBeNull();
     expect(adminName('ÁP LỰC NƯỚC')).toBeNull();

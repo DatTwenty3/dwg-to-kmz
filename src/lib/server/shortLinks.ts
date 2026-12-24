@@ -58,6 +58,7 @@ async function redis(command: (string | number)[]): Promise<unknown> {
     headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(command),
     cache: 'no-store',
+    signal: AbortSignal.timeout(4000),
   });
   const body = (await res.json().catch(() => null)) as { result?: unknown; error?: string } | null;
   if (!res.ok || !body || body.error) throw new Error(body?.error ?? `Redis HTTP ${res.status}`);
@@ -79,7 +80,9 @@ export async function saveShortLink(rec: ShortLinkRecord): Promise<string> {
   for (const length of [8, 10, 12, 16]) {
     const id = contentId(rec.p, length);
     if ((await redis(['SET', KEY(id), value, 'NX', 'EX', SHORT_LINK_IDLE_TTL_S])) === 'OK') return id;
-    const existing = await loadShortLink(id); // also restarts its countdown
+    const found = await loadShortLink(id); // also restarts its countdown
+    if (found.state === 'down') throw new Error('Short link store unavailable');
+    const existing = found.state === 'found' ? found.rec : null;
     if (existing?.p === rec.p) {
       // Same map shared again: keep the id, refresh the title if it changed.
       if (existing.t !== rec.t) await redis(['SET', KEY(id), value, 'EX', SHORT_LINK_IDLE_TTL_S]);
@@ -89,16 +92,29 @@ export async function saveShortLink(rec: ShortLinkRecord): Promise<string> {
   throw new Error('Could not allocate a short link id');
 }
 
-/** Reads a link and restarts its idle countdown (GETEX: one command). */
-export async function loadShortLink(id: string): Promise<ShortLinkRecord | null> {
-  if (!SHORT_ID_RE.test(id) || !shortLinksEnabled()) return null;
+/** `down`: the store did not answer — the link may well exist (never told as "expired"). */
+export type ShortLinkLookup = { state: 'found'; rec: ShortLinkRecord } | { state: 'missing' } | { state: 'down' };
+
+/** Reads a link and restarts its idle countdown (GETEX: one command). Tried twice. */
+export async function loadShortLink(id: string): Promise<ShortLinkLookup> {
+  if (!SHORT_ID_RE.test(id) || !shortLinksEnabled()) return { state: 'missing' };
+  let raw: unknown;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      raw = await redis(['GETEX', KEY(id), 'EX', SHORT_LINK_IDLE_TTL_S]);
+      break;
+    } catch (e) {
+      if (attempt) {
+        console.error('Short link store unavailable:', e instanceof Error ? e.message : e);
+        return { state: 'down' };
+      }
+    }
+  }
   try {
-    const raw = await redis(['GETEX', KEY(id), 'EX', SHORT_LINK_IDLE_TTL_S]);
-    if (typeof raw !== 'string') return null;
-    const rec = JSON.parse(raw) as Partial<ShortLinkRecord>;
-    return typeof rec.p === 'string' && typeof rec.t === 'string' ? { p: rec.p, t: rec.t } : null;
+    const rec = JSON.parse(raw as string) as Partial<ShortLinkRecord> | null;
+    return typeof rec?.p === 'string' && typeof rec.t === 'string' ? { state: 'found', rec: { p: rec.p, t: rec.t } } : { state: 'missing' };
   } catch {
-    return null;
+    return { state: 'missing' };
   }
 }
 

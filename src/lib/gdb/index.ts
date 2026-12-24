@@ -29,6 +29,32 @@ export async function gdbEntriesFromZip(data: ArrayBuffer | Uint8Array, zipName:
   return inner.map((e) => ({ ...e, path: `${base}/${e.path}` }));
 }
 
+/**
+ * The files the user picked, .zip archives expanded. Two archives holding the same paths (two dossiers, each with its
+ * QuyHoach.gdb) are kept apart by the name of the archive instead of one overwriting the other.
+ */
+export async function pickedEntries(files: readonly { path: string; file: { arrayBuffer(): Promise<ArrayBuffer> } }[]): Promise<{ entries: GdbEntry[]; zipCount: number }> {
+  const entries: GdbEntry[] = [];
+  const taken = new Set<string>();
+  let zipCount = 0;
+  for (const { path, file } of files) {
+    let add: GdbEntry[] = [{ path, read: async () => new Uint8Array(await file.arrayBuffer()) }];
+    if (/\.zip$/i.test(path)) {
+      zipCount++;
+      add = await gdbEntriesFromZip(await file.arrayBuffer(), path);
+      if (add.some((e) => taken.has(e.path.toLowerCase()))) {
+        const base = path.replace(/\.zip$/i, '');
+        add = add.map((e) => ({ ...e, path: `${base} (${zipCount})/${e.path}` }));
+      }
+    }
+    for (const e of add) {
+      entries.push(e);
+      taken.add(e.path.toLowerCase());
+    }
+  }
+  return { entries, zipCount };
+}
+
 /** Checks every geodatabase found in the entries. `onProgress` gets (done, total, current name). */
 export async function runCheck(
   entries: GdbEntry[],

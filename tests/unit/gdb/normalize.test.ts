@@ -366,7 +366,7 @@ for (const [tag, dir] of [
       // PhanVungSDDkhac_A, 15k polygons) has its gaps unchecked, said so — and nothing else found.
       for (const a of audit) {
         for (const f of a.found) expect([f.overlaps, f.gaps, f.outside, f.duplicateLines, f.shortEnds], `${a.db} ${f.cls}`).toEqual([0, 0, 0, 0, 0]);
-        expect(a.note, a.db).toMatch(/kiểm topology sau khi ghi (— không còn|còn — [A-Za-z_]+: không kiểm được khe hở)/);
+        expect(a.note, a.db).toMatch(/kiểm topology sau khi ghi (— không còn|— các lớp đã kiểm không còn lỗi tự sửa được|còn — [A-Za-z_]+: không kiểm được khe hở)/);
       }
       expect(after.gdbs.map((g) => g.fileName).sort()).toEqual(['HienTrang.gdb', 'MocGioi.gdb', 'NenDiaHinh.gdb', 'QuyHoach.gdb']);
       for (const g of after.gdbs) {

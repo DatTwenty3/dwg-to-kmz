@@ -14,7 +14,7 @@ export {
   UTM49N_PROJ4,
 } from './crs';
 export type { CrsCandidate, LocationCheck } from './sanity';
-export { suggestCrs, checkLocation, isInVietnam, drawingCenter, VN_ENVELOPE, VN_MAINLAND } from './sanity';
+export { suggestCrs, checkLocation, isInVietnam, drawingCenter, fitsProvince, VN_ENVELOPE, VN_MAINLAND } from './sanity';
 export type { PointTransformer } from './transform';
 export { transformDocument, createPointTransformer, metresPerDegree } from './transform';
 export type { EpsgEntry, CrsInputResult } from './epsg';

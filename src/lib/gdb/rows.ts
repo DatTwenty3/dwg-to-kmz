@@ -1,5 +1,5 @@
 // Flat, numbered list of everything the checker found (UI table, CSV and PDF reports share it).
-import type { ClassReport, DatasetReport, GdbReport, Level, SubmissionReport } from './check';
+import type { ClassReport, DatasetReport, GdbReport, IssuePlace, Level, SubmissionReport } from './check';
 
 /** Pseudo dataset key for classes outside every feature dataset. */
 export const ROOT = '(ngoài nhóm)';
@@ -16,6 +16,7 @@ export interface Row {
   text: string;
   example?: string;
   hint?: string;
+  places?: IssuePlace[];
   ds: string | null;
   cls: string | null;
 }
@@ -24,10 +25,10 @@ function classRows(c: ClassReport, ds: string | null): Row[] {
   const name = c.actualName ?? c.name;
   if (c.status === 'absent')
     return [{ level: 'info', kind: 'Feature Class', name: c.name, text: 'Chưa có — lớp tham khảo, không bắt buộc', ds, cls: c.name }];
-  const out: Row[] = c.issues.map((i) => ({ level: i.level, kind: 'Feature Class', name, field: i.field, text: i.text, example: i.example, hint: i.hint, ds, cls: c.name }));
+  const out: Row[] = c.issues.map((i) => ({ level: i.level, kind: 'Feature Class', name, field: i.field, text: i.text, example: i.example, hint: i.hint, places: i.places, ds, cls: c.name }));
   for (const f of c.fields)
     for (const i of f.issues)
-      out.push({ level: i.level, kind: 'Feature Class', name, field: f.actual?.name ?? f.name, text: i.text, example: i.example, hint: i.hint, ds, cls: c.name });
+      out.push({ level: i.level, kind: 'Feature Class', name, field: f.actual?.name ?? f.name, text: i.text, example: i.example, hint: i.hint, places: i.places, ds, cls: c.name });
   return out;
 }
 

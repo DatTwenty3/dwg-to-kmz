@@ -21,6 +21,8 @@ export interface RoadName {
   rank: RoadRank | null;
   /** LoaiChatLieuTraiMat label. */
   surface: string | null;
+  /** Lộ giới (m) written with the name: "ĐƯỜNG N5 (LỘ GIỚI: 20m)", "ĐƯỜNG LIÊN ẤP - LG16M", "ĐƯỜNG Đ.1 (29M)". */
+  width?: string;
 }
 
 /** Rank keys; the labels differ between the geodatabases ("Quốc lộ" in HienTrang, "Đường quốc lộ" in QuyHoach). */
@@ -41,6 +43,8 @@ const CAP_LABELS: Record<RoadRank, string[]> = {
 };
 export const SURFACE = { dat: 'Đất', nhua: 'Nhựa', beTong: 'Bê tông', da: 'Đá, sỏi' } as const;
 
+/** "(LG: 42M)", "- LG16M", "lộ giới: 14.75 m", or a width alone in brackets after the name "(29M)". */
+const ROAD_WIDTH = /\(?\s*(?<!\p{L})(?:LG|lộ giới)\s*[:=.]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*m?(?!\p{L}|\d)\s*\)?|\(\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*m\s*\)/iu;
 const NOT_A_ROAD = /\b(dien|day|ong|nuoc|thoat|kinh|di bo|dong muc|thai|rac|tru|mat cat)\b/;
 const GENERIC_BRIDGE = /^cau( (be tong|sat|thep|go|khi|xi mang|bt|btct|tam|dan sinh|cong|nho|treo))*$/;
 
@@ -62,6 +66,22 @@ const surfaceOf = (f: string): string | null =>
 export function parseRoadText(raw: string): RoadName | null {
   const text = raw.replace(/\s+/g, ' ').trim();
   if (!text || text.length > 60) return null;
+  // The width comes off first: what is left is the name.
+  const w = ROAD_WIDTH.exec(text.normalize('NFC'));
+  const metres = w ? Number((w[1] ?? w[2]).replace(',', '.')) : 0;
+  if (w && metres >= 2 && metres <= 200) {
+    const rest = (text.normalize('NFC').slice(0, w.index) + text.normalize('NFC').slice(w.index + w[0].length)).replace(/[\s,;:–-]+$/, '').trim();
+    const width = String(metres).replace('.', ',');
+    if (!rest) return { name: null, rank: null, surface: null, width };
+    const named = parseRoadText(rest);
+    return named && { ...named, width };
+  }
+  // "Đ. LÝ TỰ TRỌNG", "Đ.SÔNG HẬU", "ĐL. HÒA BÌNH": the short forms of the town plans.
+  const short = /^(Đ|ĐL)\s?\.\s*(?=\p{L}|\d)(.{2,})$/iu.exec(text.normalize('NFC'));
+  if (short) {
+    if (NOT_A_ROAD.test(foldText(short[2]))) return null;
+    return parseRoadText(`${/l$/i.test(short[1]) ? 'Đại lộ' : 'Đường'} ${short[2]}`);
+  }
   // The note in brackets is the surface; the rest is the name.
   const bracket = /\(([^)]*)\)/.exec(text);
   const main = text.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
@@ -108,6 +128,9 @@ export function parseRoadText(raw: string): RoadName | null {
   }
   m = /^duong (.+)$/.exec(f);
   if (m && m[1].length >= 2) return out(titleCase(main), null);
+  // "ĐẠI LỘ HÒA BÌNH", "PHỐ HUẾ", "HẺM 51" ("KHU PHỐ 3" is a residential unit, "phố đi bộ" a note).
+  m = /^(dai lo|pho|hem|ngo|ngach|kiet) (.+)$/.exec(f);
+  if (m && (m[1] !== 'pho' || (m[2].length >= 2 && !/^(cho|di|co|thi|moi)\b/.test(m[2])))) return out(titleCase(main), null);
   return null;
 }
 
@@ -180,7 +203,7 @@ export function roadPhanLoai(compact: string): string | null {
 
 // ------------------------------------------------------------------------------------------ matching texts to lines
 
-function segmentDistance(p: Vec2, a: number[], b: number[]): { d: number; angle: number } {
+export function segmentDistance(p: Vec2, a: number[], b: number[]): { d: number; angle: number } {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const len2 = dx * dx + dy * dy;
@@ -188,7 +211,7 @@ function segmentDistance(p: Vec2, a: number[], b: number[]): { d: number; angle:
   return { d: Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy)), angle: (Math.atan2(dy, dx) * 180) / Math.PI };
 }
 
-const angleGap = (a: number, b: number) => {
+export const angleGap = (a: number, b: number) => {
   const g = Math.abs((((a - b) % 180) + 180) % 180);
   return Math.min(g, 180 - g);
 };
@@ -272,6 +295,7 @@ export function roadFields(db: string, r: Partial<RoadName>): Record<string, str
     set('loaiDuong', 'LoaiDuongBo', LOAI_LABELS[r.rank]);
     set('capDuong', 'CapDuongBo', CAP_LABELS[r.rank]);
   }
+  if (r.width) out.loGioi = r.width.slice(0, 10);
   if (r.surface) set('loaiChatLieuTraiMat', 'LoaiChatLieuTraiMat', [r.surface]);
   return out;
 }

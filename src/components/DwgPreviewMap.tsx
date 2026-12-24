@@ -97,7 +97,8 @@ export default function DwgPreviewMap({
   /** Select these features (once per `token`): the objects just moved, when the view that holds them is ready. */
   autoSelect?: { token: number; indexes: number[] } | null;
   /** Zoom to these objects (once per `token`): the suspect rectangle the user clicked in the list. */
-  zoomTo?: { token: number; indexes: number[] } | null;
+  /** Objects to show, or the place (`at`) when they are too big to be shown whole. */
+  zoomTo?: { token: number; indexes: number[]; at?: Vec2 } | null;
   undo: { can: boolean; run: () => void };
   /** Spinner text while `loading` (default: drawing the drawing). */
   loadingText?: string;
@@ -181,6 +182,10 @@ export default function DwgPreviewMap({
   // Zoom to the drawing, then to the selected layer.
   const fit = useMemo(() => {
     if (!doc) return undefined;
+    if (zoomTo?.at) {
+      const [x, y] = zoomTo.at;
+      return { bounds: [[x - 0.0015, y - 0.0015], [x + 0.0015, y + 0.0015]] as [Vec2, Vec2], seq: 7919 * (zoomTo.token + 1) };
+    }
     if (zoomTo?.indexes.length) {
       const want = new Set(zoomTo.indexes);
       const near = doc.entities.filter((e) => {

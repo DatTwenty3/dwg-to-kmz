@@ -23,6 +23,7 @@ export * from './coverage';
 export * from './colorClass';
 export * from './features';
 export * from './inventory';
+export { FACILITY_LABEL, facilitySites, landUsesFor, misfits, type FacilityKind, type FacilitySites, type Misfit } from './misfit';
 export * from './output';
 export * from './place';
 export * from './plan';

@@ -6,12 +6,13 @@
 // Everything runs in src/workers/dwgTt16.worker.ts; nothing is uploaded.
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CadDocument, CrsOptions } from '@/lib/cad/types';
+import type { CadDocument, CrsOptions, Vec2 } from '@/lib/cad/types';
 import {
   cleanProjectName,
   compactName,
   conversionNote,
   emptyTemplate,
+  entryFor,
   initialMapping,
   defaultExcludedBoxes,
   keyColor,
@@ -19,6 +20,7 @@ import {
   landUseOf,
   landUseTarget,
   mergeTemplate,
+  misfits,
   prettyLayer,
   readTemplate,
   resolveRow,
@@ -54,6 +56,7 @@ import {
 import { codeForProvince } from '@/lib/gdb/crs';
 import { buildVn2000, formatDegMin } from '@/lib/geo/crs';
 import { getProvince, PROVINCES } from '@/lib/geo/provinces';
+import { createPointTransformer } from '@/lib/geo/transform';
 import type { DwgTt16Request, DwgTt16Response } from '@/workers/dwgTt16.worker';
 import BrandLoader from './BrandLoader';
 import DwgPreviewMap from './DwgPreviewMap';
@@ -61,6 +64,7 @@ import ChoiceDialog from './ChoiceDialog';
 import HomeLogo from './HomeLogo';
 import { useDialog } from './useDialog';
 import ToolStart from './ToolStart';
+import MisfitList, { type MisfitItem } from './MisfitList';
 import SuspectBoxes, { type SuspectItem } from './SuspectBoxes';
 import { useIsPhone } from './useIsPhone';
 import { pickedFromDrop, pickedFromInput } from './dropFiles';
@@ -303,7 +307,8 @@ export default function DwgToGdb() {
   // Rectangles that look like the box of a label without being an exact MTEXT boundary: suggested only, listed in one place
   // where the user looks at them on the map and deletes the ones that are not parcels.
   const [suspectsOpen, setSuspectsOpen] = useState(false);
-  const [suspectFocus, setSuspectFocus] = useState<{ key: string; drawing: string; index: number; token: number } | null>(null);
+  /** The object of one of the two lists shown on the map; `at`: the place, when it is too big to be shown whole. */
+  const [objectFocus, setObjectFocus] = useState<{ key: string; drawing: string; index: number; at?: Vec2; token: number } | null>(null);
   const suspectItems = useMemo<SuspectItem[]>(() => {
     const out: SuspectItem[] = [];
     for (const r of rows) {
@@ -333,11 +338,37 @@ export default function DwgToGdb() {
     setEditMode(false);
     setSel(it.drawing);
     setRowSel(null);
-    setSuspectFocus({ key: it.key, drawing: it.drawing, index: it.index, token: Date.now() });
+    setObjectFocus((f) => ({ key: it.key, drawing: it.drawing, index: it.index, token: (f?.token ?? 0) + 1 }));
   };
+  // Parcels with a school, a market, an office… written in them whose land use says something else: listed, never changed by itself.
+  const [misfitsOpen, setMisfitsOpen] = useState(false);
+  /** Looked at and right (Misfit.key). */
+  const [misfitsKept, setMisfitsKept] = useState<Set<string>>(new Set());
+  const allMisfits = useMemo<MisfitItem[]>(() => {
+    if (!data) return [];
+    const by = new Map(drawings.map((d) => [d.id, d]));
+    return misfits(
+      data.facilities,
+      (a) => (excluded.get(a.drawing)?.has(a.index) ? null : entryFor(mapping, reassign, a.drawing, a.index, a.row)),
+      (id) => {
+        const d = by.get(id);
+        return d?.included ? (d.dbOverride ?? roleById(d.role).db) : null;
+      },
+      data.boundaryArea,
+    ).map((m) => ({ ...m, drawingName: (by.get(m.drawing)?.name ?? '').replace(/\.(dwg|dxf)$/i, '') }));
+  }, [data, drawings, mapping, reassign, excluded]);
+  const misfitItems = useMemo(() => allMisfits.filter((m) => !misfitsKept.has(m.key)), [allMisfits, misfitsKept]);
   const rowsByKey = useMemo(() => new Map(rows.map((r) => [r.key, r])), [rows]);
   const unit = UNITS.get(unitKey) ?? null;
   const crs = useMemo<CrsOptions | null>(() => (unit ? { proj4: buildVn2000(unit.lon0, zone), swapXY: false, unitScale: 1 } : null), [unit, zone]);
+  /** Show a parcel on the map: a big one is shown round its name, not whole. */
+  const focusMisfit = (it: MisfitItem) => {
+    setEditMode(false);
+    setSel(it.drawing);
+    setRowSel(null);
+    const at = (it.big && crs && createPointTransformer(crs)(...it.at)) || undefined;
+    setObjectFocus((f) => ({ key: it.key, drawing: it.drawing, index: it.index, at, token: (f?.token ?? 0) + 1 }));
+  };
   const provinceCode = unit ? codeForProvince(getProvince(unit.provinceId)!) : null;
 
   const onMessage = (ev: MessageEvent<DwgTt16Response>) => {
@@ -381,7 +412,7 @@ export default function DwgToGdb() {
       setZone(3);
     } else if (m.type === 'rows') {
       setRecolor(false);
-      setData((d) => (d ? { ...d, rows: m.rows, section: m.section, sectionWhy: m.sectionWhy } : d));
+      setData((d) => (d ? { ...d, rows: m.rows, section: m.section, sectionWhy: m.sectionWhy, facilities: m.facilities } : d));
       setRowSel(null);
       // New rows (another Mục): the mapping follows — the user's own choices stay where their row still exists.
       const lookup = templateLookup(live.current.template);
@@ -462,7 +493,9 @@ export default function DwgToGdb() {
     setRecolor(false);
     setEditing(null);
     setSuspectsOpen(false);
-    setSuspectFocus(null);
+    setObjectFocus(null);
+    setMisfitsOpen(false);
+    setMisfitsKept(new Set());
     setExportOpen(false);
     setExportSeen(0);
     setExportedFrom(null);
@@ -526,7 +559,7 @@ export default function DwgToGdb() {
   useEffect(() => {
     keep.current = () => {
       if (data && filesOpen.current.length)
-        keptDossier = { run: runRef.current, files: filesOpen.current, edits, data, drawings, mapping, excluded, reassign, excludedHistory, unitKey, zone, sel, savedMapping, exportState: exportState.result ? exportState : null, exportedFrom };
+        keptDossier = { run: runRef.current, files: filesOpen.current, edits, data, drawings, mapping, excluded, reassign, excludedHistory, misfitsKept, unitKey, zone, sel, savedMapping, exportState: exportState.result ? exportState : null, exportedFrom };
     };
   });
   useEffect(() => {
@@ -544,6 +577,7 @@ export default function DwgToGdb() {
     setExcluded(k.excluded);
     setReassign(k.reassign);
     setExcludedHistory(k.excludedHistory);
+    setMisfitsKept(k.misfitsKept);
     setUnitKey(k.unitKey);
     setZone(k.zone);
     setSel(k.sel);
@@ -676,10 +710,11 @@ export default function DwgToGdb() {
   }, [justMoved, editView, reassignVersion]);
   const editLayers = useMemo(() => new Set(editView?.doc.layers.map((l) => l.name) ?? []), [editView]);
   /** A suspect clicked in the list: selected and zoomed to once the preview of its drawing is on the map. */
-  const suspectSelect = useMemo(
-    () => (suspectFocus && !editMode && preview && preview.id === suspectFocus.drawing ? { token: 1_000_000 + (suspectFocus.token % 1_000_000_000), indexes: [suspectFocus.index] } : null),
-    [suspectFocus, editMode, preview],
-  );
+  const suspectSelect = useMemo(() => {
+    const f = objectFocus;
+    if (!f || editMode || !preview || preview.id !== f.drawing) return null;
+    return { token: 1_000_000 + f.token, indexes: [f.index], at: f.at };
+  }, [objectFocus, editMode, preview]);
 
   // ----- Mapping edits -----
   const setRole = (id: string, role: RoleId) => {
@@ -1311,11 +1346,27 @@ export default function DwgToGdb() {
                 {suspectItems.length > 0 && (
                   <button
                     className={`ui-chip whitespace-nowrap ${suspectsOpen ? '!bg-amber-100 !text-amber-900' : '!bg-amber-50 !text-amber-800'}`}
-                    onClick={() => setSuspectsOpen((o) => !o)}
+                    onClick={() => {
+                      setSuspectsOpen((o) => !o);
+                      setMisfitsOpen(false);
+                    }}
                     aria-pressed={suspectsOpen}
                     title="Các hình chữ nhật có vẻ là khung quanh nhãn tên nhưng chưa chắc — xem trên bản đồ và chọn xóa"
                   >
                     Ô nghi ngờ {fmt(suspectKept)}
+                  </button>
+                )}
+                {allMisfits.length > 0 && (
+                  <button
+                    className={`ui-chip whitespace-nowrap ${misfitsOpen ? '!bg-amber-100 !text-amber-900' : '!bg-amber-50 !text-amber-800'}`}
+                    onClick={() => {
+                      setMisfitsOpen((o) => !o);
+                      setSuspectsOpen(false);
+                    }}
+                    aria-pressed={misfitsOpen}
+                    title="Lô có tên trường, chợ, UBND, nhà văn hóa… mà loại đất không khớp — xem trên bản đồ rồi quyết định"
+                  >
+                    Lô nghi sai loại {fmt(misfitItems.length)}
                   </button>
                 )}
               </div>
@@ -1624,11 +1675,23 @@ ${cm.reason}` : ''}`}>
           <SuspectBoxes
             items={suspectItems}
             activeDrawing={sel}
-            focusKey={suspectFocus?.key ?? null}
+            focusKey={objectFocus?.key ?? null}
             onFocus={focusSuspect}
             onDelete={(its) => editExcluded(its.map((i): SourceRef => [i.drawing, i.index]), [])}
             onRestore={(its) => editExcluded([], its.map((i): SourceRef => [i.drawing, i.index]))}
             onClose={() => setSuspectsOpen(false)}
+          />
+        ) : misfitsOpen ? (
+          <MisfitList
+            items={misfitItems}
+            focusKey={objectFocus?.key ?? null}
+            onFocus={focusMisfit}
+            onChange={(it, phanLoai) => editReassign(it.copies, { target: it.target, phanLoai })}
+            onKeep={(it) => setMisfitsKept((k) => new Set(k).add(it.key))}
+            kept={allMisfits.length - misfitItems.length}
+            onUnkeep={() => setMisfitsKept(new Set())}
+            onUndo={excludedHistory.length ? undoExcluded : null}
+            onClose={() => setMisfitsOpen(false)}
           />
         ) : null;
 
@@ -1649,7 +1712,7 @@ ${cm.reason}` : ''}`}>
         // Collapsed, the list is a fixed-width button in the corner: the map's own overlays ("Biên tập", the edit
         // panel, the object card) start right of it instead of under it.
         const leftInset = listOpen ? 320 + GAP : 112 + GAP;
-        const rightInset = tableOpen ? tableW + GAP : 0;
+        const rightInset = tableOpen || suspectPanel ? tableW + GAP : 0;
         return (
           <div className="relative min-h-0 flex-1 overflow-hidden">
             <div className="absolute inset-0">{map(leftInset, rightInset)}</div>
@@ -1678,8 +1741,13 @@ ${cm.reason}` : ''}`}>
               </button>
             )}
 
-            {/* Right: mapping table of the selected drawing (drag the left edge to widen). */}
-            {tableOpen ? (
+            {/* Right: mapping table of the selected drawing (drag the left edge to widen), or the list being worked through:
+                in the same place, so the object clicked in it is in full view on the map. */}
+            {suspectPanel ? (
+              <div className="absolute bottom-3 right-3 top-[4.75rem] z-20 flex flex-col [&>section]:max-h-full" style={{ width: tableW }}>
+                {suspectPanel}
+              </div>
+            ) : tableOpen ? (
               <section
                 className="ui-floating ui-pop-in absolute bottom-3 right-3 top-[4.75rem] z-20 flex flex-col overflow-hidden"
                 style={{ width: tableW }}
@@ -1711,12 +1779,6 @@ ${cm.reason}` : ''}`}>
                 Ghép layer
                 {totalReview > 0 && <span className="rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800">{fmt(totalReview)} cần xem</span>}
               </button>
-            )}
-
-            {suspectPanel && (
-              <div className="absolute bottom-3 z-30 w-[26rem] max-w-[calc(100%-1.5rem)]" style={{ right: rightInset + GAP }}>
-                {suspectPanel}
-              </div>
             )}
 
             {(error || notice) && (
@@ -1785,6 +1847,7 @@ interface KeptDossier {
   excluded: Map<string, Set<number>>;
   reassign: Map<string, ReassignEntry>;
   excludedHistory: { excluded: Map<string, Set<number>>; reassign: Map<string, ReassignEntry> }[];
+  misfitsKept: Set<string>;
   unitKey: string;
   zone: 3 | 6;
   sel: string | null;

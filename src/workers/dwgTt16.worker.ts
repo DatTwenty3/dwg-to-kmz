@@ -20,6 +20,7 @@ import {
   type ClassData,
   type SourceRef,
   drawingTexts,
+  facilitySites,
   guessesInProvince,
   loadFolder,
   buildQgs,
@@ -41,6 +42,7 @@ import {
   type CoverageReport,
   type DbName,
   type DrawingInfo,
+  type FacilitySites,
   type FolderFile,
   type LayerRow,
   type MappingEntry,
@@ -117,6 +119,8 @@ export type DwgTt16Response =
       /** Mục of Phụ lục I the hatch colours are read against, and why. */
       section: number | null;
       sectionWhy: string;
+      /** Names of schools, markets, offices… and the areas round them (list "Lô nghi sai loại"). */
+      facilities: FacilitySites;
       boundary: Vec2[] | null;
       boundaryArea: number;
       unused: FolderFile[];
@@ -133,7 +137,7 @@ export type DwgTt16Response =
       ms: number;
     }
   | { type: 'preview'; drawingId: string; doc: CadDocument; truncated: boolean }
-  | { type: 'rows'; rows: LayerRow[]; section: number | null; sectionWhy: string }
+  | { type: 'rows'; rows: LayerRow[]; section: number | null; sectionWhy: string; facilities: FacilitySites }
   | { type: 'output'; db: string; doc: CadDocument; refs: SourceRef[][][]; dbs: { db: string; count: number }[]; /** Echo of the request's tag: tells the page which state of its edits this view was made for. */ tag?: string }
   | { type: 'coverage'; report: CoverageReport; /** What each class will get (after duplicates and the user's reassignments). */ classes: { target: string; count: number }[] }
   | {
@@ -153,6 +157,12 @@ const post = (m: DwgTt16Response) => self.postMessage(m);
 
 let parsed: ParsedDrawing[] = [];
 let analysis: ReturnType<typeof analyzeDrawings> | null = null;
+
+/** The row keys of the areas follow the colour groups, so this is made again with the rows. */
+function facilities(): FacilitySites {
+  const colors = colorContexts(analysis!);
+  return facilitySites(parsed.map((p) => ({ id: p.id, doc: p.doc, inside: analysis!.inside.get(p.id)!, color: colors.get(p.id) })));
+}
 
 async function load(files: { path: string; file: File }[], run: number) {
   const t0 = performance.now();
@@ -198,6 +208,7 @@ async function load(files: { path: string; file: File }[], run: number) {
     rows: analysis.rows,
     section: analysis.section,
     sectionWhy: analysis.sectionWhy,
+    facilities: facilities(),
     boundary: b?.ring ?? null,
     boundaryArea: b?.area ?? 0,
     unused: folder.unused,
@@ -244,7 +255,7 @@ function changeSection(section: number | null) {
   analysis = { ...analysis, section, sectionWhy: section === null ? 'Không dùng màu' : 'Bạn đã chọn' };
   analysis.rows = analysisRows(parsed, analysis);
   outputCache = null;
-  post({ type: 'rows', rows: analysis.rows, section, sectionWhy: analysis.sectionWhy });
+  post({ type: 'rows', rows: analysis.rows, section, sectionWhy: analysis.sectionWhy, facilities: facilities() });
 }
 
 /** Last features built for the edit view, reused while only the geodatabase shown changes. */

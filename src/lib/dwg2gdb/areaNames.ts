@@ -41,6 +41,14 @@ const PLOT_CODE = /^(?=.*\d)[A-ZĐ]{1,6}\d{0,3}(?:[-. ]?[A-ZĐ]{0,6}\d{1,4}){0,2
 /** "…, MR 0,03 HA", "(Mở rộng 0,12 ha)", "QUY MÔ 73 HA", "(QH MỚI 0.67 HA)": the size, not the name. */
 const SIZE_NOTE = /[\s,;–-]*(?:\((?=[^)]*\d)[^)]*(?:ha|m2|m²)\s*\)|(?:quy mô|mở rộng|mr|qh(?: mới)?|diện tích|dt)?[\s:=]*\d+(?:[.,]\d+)?\s?(?:ha|m2|m²)(?![\p{L}\d]).*)$/iu;
 
+/** Whether a facility (misfit.ts) can stand on this land use. */
+export function facilityFits(kind: 'school' | 'health' | 'office' | 'culture' | 'market' | 'faith' | 'cemetery', land: string): boolean {
+  const on = foldText(land);
+  // A bus station or a quay stands on traffic land, a market does not.
+  if (kind === 'market') return !/giao thong|ha tang/.test(on) && KINDS.find(([, , k]) => k === 'commerce')![1].test(on);
+  return KINDS.find(([, , k]) => k === kind)![1].test(on);
+}
+
 export interface AreaName {
   /** Name of the parcel; null: the text only says something about it. */
   name: string | null;
@@ -110,7 +118,7 @@ export function areaLabels(drawings: readonly { doc: CadDocument; inside: Uint8A
 }
 
 /** A cleaned drawing is a DXF: its leaders are lines on KYHIEU_Duongdan, from the arrow head to the text. */
-function leadersOf(doc: CadDocument): Map<TextEntity, Vec2[]> | null {
+export function leadersOf(doc: CadDocument): Map<TextEntity, Vec2[]> | null {
   const lines = doc.entities.flatMap((e) => (e.kind === 'polyline' && e.points.length > 1 && !e.leader && compactName(e.layer) === 'kyhieuduongdan' ? [e.points] : []));
   if (!lines.length) return null;
   const texts = doc.entities.filter((e): e is TextEntity => e.kind === 'text' && !e.anchors);

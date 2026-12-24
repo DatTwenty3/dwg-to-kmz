@@ -70,3 +70,6 @@ next-env.d.ts
 /public/tt16-svg/
 /tt16-*-svg/index.html
 /dwg_to_gdb_sach/
+
+# results of the external topology checker (user data)
+/loi_gdb/

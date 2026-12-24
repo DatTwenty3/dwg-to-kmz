@@ -1,12 +1,27 @@
 # User drawings: never upload to Vercel
 /dwg/
+/gdb/
+/dwg_to_gdb/
+/dwg_to_gdb_sach/
+/templete/
+/shapefile/
+/loi_gdb/
 /public/samples/
+/*.dwg
+/*.dxf
+/*.kmz
+/*.kml
+.env*
 
 # Rebuilt on Vercel (`npm install` runs scripts/copy-wasm.mjs, `next build` makes .next)
 /.next/
 /public/wasm/
+/public/gdal/
+/public/sqljs/
+/public/tt16-svg/
 /node_modules/
 
 # Local-only tooling
 /.claude/
+/docs/
 *.tsbuildinfo

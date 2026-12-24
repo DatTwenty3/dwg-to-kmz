@@ -1,3 +1,4 @@
+import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   buildShareUrl,
@@ -6,6 +7,8 @@ import {
   fromWire,
   sharePayloadOf,
   SHARE_HASH_PREFIX,
+  SHARE_MAX_FEATURES,
+  SHARE_MAX_VERTICES,
   SHARE_TITLE_PARAM,
   cleanShareTitle,
   type SharedMap,
@@ -112,6 +115,35 @@ describe('shared map links', () => {
     expect(cleaned.basemap).toBeUndefined();
     expect(cleaned.features.map((f) => f.name)).toEqual(['ok', 'ok (2)']);
     expect(cleaned.features[0].style).toEqual({ color: '#ff0000', width: 20 });
+  });
+
+  it('numbers thousands of features of one name in no time, and past names already numbered', () => {
+    const w = (n: string) => ({ k: 2, n, c: 'ff0000', p: [1_057_700_000, 100_200_000] });
+    const t = performance.now();
+    const names = fromWire({ v: 1, t: 'x', f: Array.from({ length: 20_000 }, () => w('a')) })!.features.map((f) => f.name);
+    expect(performance.now() - t).toBeLessThan(1500); // was 14 s
+    expect(new Set(names).size).toBe(20_000);
+    expect(names.at(-1)).toBe('a (20000)');
+    expect(fromWire({ v: 1, t: 'x', f: ['a (2)', 'a', 'a', 'a', 'a (2)'].map(w) })!.features.map((f) => f.name)).toEqual(['a (2)', 'a', 'a (3)', 'a (4)', 'a (2) (2)']);
+  });
+
+  it('a small link that unpacks to a huge map is refused early', async () => {
+    const pack = async (json: string) => Buffer.from(deflateRawSync(json, { level: 9 })).toString('base64url');
+    const point = '{"k":2,"n":"a","c":"ff0000","p":[1057700000,100200000]}';
+    const many = await pack(`{"v":1,"t":"x","f":[${Array(20_000).fill(point).join(',')}]}`);
+    expect(many.length).toBeLessThan(10_000);
+    const bomb = await pack(`{"v":1,"t":"${'x'.repeat(150_000_000)}","f":[]}`);
+    expect(bomb.length).toBeLessThan(400_000);
+    const vertices = await pack(`{"v":1,"t":"x","f":[{"k":0,"n":"a","c":"ff0000","p":[${'0,'.repeat(2 * SHARE_MAX_VERTICES)}0,0]}]}`);
+    const t = performance.now();
+    for (const p of [many, bomb, vertices]) expect(await decodeSharedMap(p)).toBeNull();
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
+  it('a map as big as a link may hold opens again; a bigger one is not turned into a link', async () => {
+    const points = (n: number): SketchFeature[] => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, kind: 'point', name: `Điểm ${i}`, points: [[105 + i * 1e-4, 10]], style: { color: '#e11d48' } }));
+    expect((await decodeSharedMap(await encodeSharedMap({ title: 'x', features: points(SHARE_MAX_FEATURES) })))!.features).toHaveLength(SHARE_MAX_FEATURES);
+    await expect(encodeSharedMap({ title: 'x', features: points(SHARE_MAX_FEATURES + 1) })).rejects.toThrow(/quá lớn/);
   });
 
   it('cleans the title taken from the query string', () => {

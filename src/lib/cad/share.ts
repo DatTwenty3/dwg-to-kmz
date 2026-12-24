@@ -15,6 +15,12 @@ export const SHARE_HASH_PREFIX = '#m=';
 /** Above this many characters some chat apps cut or refuse links. */
 export const SHARE_LINK_SOFT_LIMIT = 8000;
 
+// Anyone can craft a link, and a few KB can unpack to hundreds of MB: what a link may hold is bounded, far above any
+// map drawn by hand. (A session file .ldg is not bounded this way: it is the user's own work, never to be cut.)
+export const SHARE_MAX_FEATURES = 5000;
+export const SHARE_MAX_VERTICES = 300_000;
+const MAX_JSON_BYTES = 12_000_000;
+
 /** 1e-7° ≈ 1 cm — far below what anyone draws by hand on the map. */
 const SCALE = 1e7;
 const KINDS: SketchKind[] = ['line', 'polygon', 'point'];
@@ -87,7 +93,7 @@ export function toWire(map: SharedMap): WireMap {
 }
 
 const HEX6 = /^[0-9a-f]{6}$/i;
-const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.normalize('NFC').slice(0, max) : undefined);
+const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max * 4).normalize('NFC').slice(0, max) : undefined);
 const num = (v: unknown, lo: number, hi: number): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined;
 
@@ -123,11 +129,15 @@ export function fromWire(raw: unknown): SharedMap | null {
     };
     if (isValidFeature(f)) features.push(f);
   });
-  // Names are layer names: keep them unique.
+  // Names are layer names: keep them unique. The next number of each name is remembered: counting from 2 every time
+  // took 14 s for 20,000 features of one name.
   const seen = new Set<string>();
+  const next = new Map<string, number>();
   for (const f of features) {
     let name = f.name;
-    for (let n = 2; seen.has(name); n++) name = `${f.name} (${n})`;
+    let n = next.get(name) ?? 2;
+    while (seen.has(name)) name = `${f.name} (${n++})`;
+    next.set(f.name, n);
     f.name = name;
     seen.add(name);
   }
@@ -155,24 +165,57 @@ function fromBase64Url(s: string): Uint8Array {
   return out;
 }
 
-async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-  const out = new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(stream));
-  return new Uint8Array(await out.arrayBuffer());
+const pipe = (bytes: Uint8Array, stream: CompressionStream | DecompressionStream) => new Blob([bytes as BlobPart]).stream().pipeThrough(stream);
+
+async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(pipe(bytes, new CompressionStream('deflate-raw'))).arrayBuffer());
 }
 
-/** `SharedMap` → URL fragment payload (without the `#m=` prefix). */
+/** Unpacks piece by piece and gives up (null) as soon as the text is longer than `max` bytes. */
+async function inflateText(bytes: Uint8Array, max: number): Promise<string | null> {
+  const reader = pipe(bytes, new DecompressionStream('deflate-raw')).getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** Sizes of untrusted wire data, before any of it is turned into features. */
+function withinShareLimits(raw: unknown): boolean {
+  const f = (raw as Partial<WireMap> | null)?.f;
+  if (!Array.isArray(f)) return true; // not a map: fromWire refuses it
+  if (f.length > SHARE_MAX_FEATURES) return false;
+  let numbers = 0;
+  for (const w of f) if (Array.isArray(w?.p)) numbers += w.p.length;
+  return numbers <= SHARE_MAX_VERTICES * 2;
+}
+
+/** `SharedMap` → URL fragment payload (without the `#m=` prefix). Throws when the map is too big to be opened again. */
 export async function encodeSharedMap(map: SharedMap): Promise<string> {
-  const json = new TextEncoder().encode(JSON.stringify(toWire(map)));
-  return toBase64Url(await pipe(json, new CompressionStream('deflate-raw')));
+  const wire = toWire(map);
+  const json = new TextEncoder().encode(JSON.stringify(wire));
+  if (!withinShareLimits(wire) || json.length > MAX_JSON_BYTES)
+    throw new Error(`Bản đồ quá lớn để chia sẻ bằng link (tối đa ${SHARE_MAX_FEATURES.toLocaleString('vi-VN')} nét vẽ). Hãy lưu phiên .ldg rồi gửi file.`);
+  return toBase64Url(await deflate(json));
 }
 
 /** Fragment payload → `SharedMap`, or null if the link is damaged / not ours. Never throws. */
 export async function decodeSharedMap(payload: string): Promise<SharedMap | null> {
   try {
     if (!/^[A-Za-z0-9_-]+$/.test(payload) || payload.length > 2_000_000) return null;
-    const bytes = await pipe(fromBase64Url(payload), new DecompressionStream('deflate-raw'));
-    if (bytes.length > 20_000_000) return null;
-    return fromWire(JSON.parse(new TextDecoder().decode(bytes)));
+    const json = await inflateText(fromBase64Url(payload), MAX_JSON_BYTES);
+    if (json === null) return null;
+    const raw: unknown = JSON.parse(json);
+    return withinShareLimits(raw) ? fromWire(raw) : null;
   } catch {
     return null;
   }

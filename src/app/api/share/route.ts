@@ -16,13 +16,14 @@ export async function POST(req: Request) {
   if (typeof payload !== 'string' || payload.length === 0 || payload.length > MAX_PAYLOAD) {
     return Response.json({ error: 'bad-payload' }, { status: 400 });
   }
-  // Only real shared maps are stored (the decoder validates and sanitises everything).
-  const map = await decodeSharedMap(payload);
-  if (!map) return Response.json({ error: 'bad-payload' }, { status: 400 });
 
   const client = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   try {
+    // Counted before the payload is unpacked: unpacking is the expensive part.
     if (!(await underRateLimit(client))) return Response.json({ error: 'rate-limited' }, { status: 429 });
+    // Only real shared maps are stored (the decoder validates and sanitises everything, and never throws).
+    const map = await decodeSharedMap(payload);
+    if (!map) return Response.json({ error: 'bad-payload' }, { status: 400 });
     const id = await saveShortLink({ p: payload, t: cleanShareTitle(map.title) ?? '' });
     return Response.json({ id, url: new URL(`/s/${id}`, req.url).toString() });
   } catch {

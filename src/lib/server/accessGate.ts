@@ -60,8 +60,22 @@ export async function tokenOk(value: string | undefined, now = Date.now()): Prom
   return safeEqual(value.slice(dot + 1), await sign(String(exp)));
 }
 
-/** Where to go after unlocking: a path of this site only (no `//host`, no scheme), never the unlock page itself. */
+/** The pages behind the gate, the only ones the unlock page sends anyone back to. */
+const GATED_PAGE = /^\/(kiem-tra|boc-tach)(\/[\w-]+)*\/?$/;
+
+/**
+ * Where to go after unlocking: one of the gated pages, otherwise the home page. The address is read the way the browser
+ * will read it (it drops tabs, turns `\` into `/` and resolves `..`), so `/<tab>/evil.com` or `/.//evil.com` cannot
+ * lead to another site.
+ */
 export function safeNext(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\') || /[\r\n]/.test(raw)) return '/';
-  return raw.startsWith('/khoa') ? '/' : raw;
+  if (typeof raw !== 'string' || !raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
+  const base = 'https://site.invalid';
+  let url: URL;
+  try {
+    url = new URL(raw, base);
+  } catch {
+    return '/';
+  }
+  return url.origin === base && GATED_PAGE.test(url.pathname) ? url.pathname + url.search : '/';
 }

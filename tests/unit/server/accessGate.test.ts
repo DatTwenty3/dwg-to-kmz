@@ -74,4 +74,15 @@ describe('safeNext', () => {
     for (const bad of ['//evil.com', 'https://evil.com', '/\\evil.com', 'boc-tach', '', undefined, null, 42, '/a\r\nSet-Cookie: x=1']) expect(safeNext(bad)).toBe('/');
     expect(safeNext('/khoa?next=/khoa')).toBe('/');
   });
+
+  it('is not fooled by what the browser drops or resolves in an address', () => {
+    for (const bad of ['/\t/evil.com', '/\t\\evil.com', '/\n/evil.com', '/\u0000/evil.com', '/.//evil.com', '/a/..//evil.com', '/./\\evil.com', '/kiem-tra/..//evil.com', '/kiem-tra//evil.com', '/kiem-tra/\t/evil.com', '///evil.com'])
+      expect(safeNext(bad), JSON.stringify(bad)).toBe('/');
+  });
+
+  it('only leads back to a gated page', () => {
+    expect(safeNext('/boc-tach/')).toBe('/boc-tach/');
+    expect(safeNext('/kiem-tra?next=https://evil.com')).toBe('/kiem-tra?next=https://evil.com');
+    for (const other of ['/', '/ban-do', '/api/unlock', '/gdal/gdal3.js', '/kiem-tra-gia', '/boc-tachx']) expect(safeNext(other)).toBe('/');
+  });
 });

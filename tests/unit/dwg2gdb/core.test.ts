@@ -658,3 +658,18 @@ describe('edit view: what the geodatabases get', () => {
     expect(featureKept([[['a', 1], ['a', 2]]], new Map([['a', new Set([2])]]))).toBe(false);
   });
 });
+
+it('the label of a neighbouring commune is no unit of the plan', async () => {
+  const { buildFeatures } = await import('@/lib/dwg2gdb');
+  const text = (t: string, x: number, y: number) => ({ kind: 'text' as const, layer: 'TEXT', color: '#000000', text: t, position: [x, y] as [number, number], height: 20, rotation: 0, hAlign: 'left' as const, vAlign: 'baseline' as const });
+  const ring: [number, number][] = [[0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0]];
+  const doc = { units: 'm', crs: null, layers: [], bbox: [[0, 0], [1000, 1000]] as [[number, number], [number, number]], warnings: [], entities: [text('ẤP MAI HƯƠNG', 300, 300), text('ẤP THÔN RÔN', 300, 600), text('THÔN RÔN', 300, 560), text('XÃ MỸ LONG', 990, 500)] };
+  const run = (planUnit: string | null) => {
+    const r = buildFeatures([{ id: 'a', name: 'a', doc, inside: [true, true, true, true] }] as never, new Map(), { boundary: ring, sourceInGhiChu: false, planUnit });
+    return { names: r.classes.find((c) => c.target.endsWith('TenDonViHanhChinh_P'))!.features.map((f) => f.tenDoiTuong), notes: r.notes.join(' ') };
+  };
+  const plan = run('XÃ VINH KIM');
+  expect(plan.names).toEqual(['ẤP MAI HƯƠNG', 'ẤP THÔN RÔN', 'XÃ VINH KIM']);
+  expect(plan.notes).toContain('XÃ MỸ LONG');
+  expect(run(null).names).toContain('XÃ MỸ LONG');
+});

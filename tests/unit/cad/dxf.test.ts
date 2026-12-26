@@ -219,11 +219,13 @@ describe('DXF line types (our own DXF written, then read back)', () => {
       lineTypes: {
         '110HH': { elements: [{ length: 68.9 }, { length: -2.9, text: '110kV', textScale: 6, offset: [0, -3], rotation: 0 }, { length: -23.1 }] },
         'QH_Ranh giới lập quy hoạch': { elements: [{ length: 1.035, text: 'l', textScale: 1.5, offset: [0, -0.68], rotation: 0 }, { length: 2.465 }] },
+        'KSHT': { elements: [{ length: 5 }, { length: -3, text: 'RANH KHAÛO SAÙT', textScale: 1, offset: [0, 0], rotation: 0 }] },
       },
       entities: [
         { kind: 'polyline', layer: 'D', color: '#ff0000', points: [[0, 0], [500, 0]], closed: false, lineType: '110HH', lineScale: 2 },
         { kind: 'polyline', layer: 'R', color: '#ff0000', points: [[0, 10], [500, 10], [500, 100]], closed: false, lineType: 'QH_Ranh giới lập quy hoạch', lineScale: 50 },
         { kind: 'polyline', layer: 'D', color: '#ff0000', points: [[0, 20], [10, 20]], closed: false },
+        { kind: 'polyline', layer: 'D', color: '#ff0000', points: [[0, 20], [10, 20]], closed: false, lineType: 'KSHT', lineScale: 1 },
       ],
       bbox: [[0, 0], [500, 100]],
       warnings: [],
@@ -232,11 +234,13 @@ describe('DXF line types (our own DXF written, then read back)', () => {
     const lt = d.lineTypes!;
     expect(lt['110HH'].elements).toHaveLength(3);
     expect(lt['110HH'].elements[1]).toMatchObject({ length: -2.9, text: '110kV', textScale: 6, offset: [0, -3], rotation: 0, absolute: false });
+    // a text typed for a VNI font
+    expect(lt.KSHT.elements[1].text).toBe('RANH KHẢO SÁT');
     // the dot letter comes back as the Arial circle, sized and shifted to stay on the line
     const dot = lt['QH_Ranh giới lập quy hoạch'].elements[0];
     expect(dot.text).toBe('●');
     expect(dot.textScale).toBeCloseTo((1.5 * 0.7) / (881 / 2048), 3);
     const lines = d.entities.filter((e): e is PolylineEntity => e.kind === 'polyline');
-    expect(lines.map((l) => [l.lineType, l.lineScale])).toEqual([['110HH', 2], ['QH_Ranh giới lập quy hoạch', 50], [undefined, undefined]]);
+    expect(lines.map((l) => [l.lineType, l.lineScale])).toEqual([['110HH', 2], ['QH_Ranh giới lập quy hoạch', 50], [undefined, undefined], ['KSHT', 1]]);
   });
 });

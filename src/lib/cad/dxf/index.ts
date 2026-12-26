@@ -1,5 +1,6 @@
 // DXF → CadDocument. dxf-parser provides the section/block framework; every entity is captured as
 // raw group codes by our own handlers (dxf-parser 1.1.2 lacks HATCH, ATTRIB, ACAD_TABLE, true colour…).
+import { repairVietnamese } from '@/lib/text/repair';
 import * as DxfParserModule from 'dxf-parser';
 import type { CadDocument, LineTypeDef, LineTypeElement, Vec2 } from '../types';
 import { type BuildOptions, buildDocument } from '../normalize/build';
@@ -205,7 +206,7 @@ export async function parseDxfBuffer(data: ArrayBuffer, opts: BuildOptions = {})
     lineTypes[name] = {
       elements: lt.elements.map((el) => {
         const flags = el.flags ?? 0;
-        const text = flags & 2 && el.text ? unescapeUnicode(el.text).normalize('NFC') : undefined;
+        const text = flags & 2 && el.text ? repairVietnamese(unescapeUnicode(el.text).normalize('NFC')) : undefined;
         return {
           length: el.length,
           ...(text ? { text, textScale: el.textScale ?? 1, offset: (el.offset ?? [0, 0]) as Vec2, rotation: el.rotation ?? 0, absolute: !!(flags & 1) } : {}),

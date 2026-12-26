@@ -4,12 +4,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import original from 'polygon-clipping';
 import { describe, expect, it } from 'vitest';
 import vendored from '@/lib/vendor/polygonClipping';
-import { attempt } from '@/lib/dwg2gdb/topology';
+import { attempt, difference, union } from '@/lib/dwg2gdb/topology';
 import { multiArea } from '@/lib/dwg2gdb/overlap';
 
 type Multi = [number, number][][][];
 // Two parcels of a real plan (client data, not in the repository).
 const LOOP = 'dwg_to_gdb_sach/_nguon/polygon-clipping-loop.json';
+const CIRCLE = 'dwg_to_gdb_sach/_nguon/polygon-clipping-circle.json';
 
 describe('vendored polygon-clipping', () => {
   it('gives the results of the package', () => {
@@ -35,5 +36,16 @@ describe('vendored polygon-clipping', () => {
     const r = attempt('difference', A, R);
     expect(r).not.toBeNull();
     expect(multiArea(r!)).toBeLessThanOrEqual(multiArea(A) + 0.01);
+  });
+
+  it.skipIf(!existsSync(CIRCLE))('comes back from the parcels whose sweep went round among consumed segments for ever', { timeout: 20_000 }, () => {
+    const [, A, R] = JSON.parse(readFileSync(CIRCLE, 'utf8')) as [string, Multi, Multi[]];
+    expect(() => vendored.difference(A, ...R)).toThrow(/Infinite loop/);
+    const r = difference(A, R);
+    expect(r.failed).toBe(0);
+    // What is left and what was cut away share nothing, and nothing else is missing.
+    const cut = union(R)!;
+    expect(multiArea(r.m)).toBeLessThanOrEqual(multiArea(A) + 0.01);
+    expect(multiArea(r.m)).toBeGreaterThanOrEqual(multiArea(A) - multiArea(cut) - 0.01);
   });
 });

@@ -1,8 +1,9 @@
 /* eslint-disable */
 // polygon-clipping 0.15.7 — Copyright (c) 2018 Mike Fogel, MIT License (https://github.com/mfogel/polygon-clipping).
-// Copied from dist/polygon-clipping.esm.js with one change, marked CHANGED: on nearly coincident edges the sweep can split
+// Copied from dist/polygon-clipping.esm.js with two changes, marked CHANGED: on nearly coincident edges the sweep can split
 // segments without end, and the original only gives up after 1 000 000 of them (minutes; the page hangs — Lưu Nghiệp Anh, a
 // difference of 2 000 vertices). Here it gives up at 10 times the input, and the caller tries again on the storage grid.
+// Second change: the walk to the neighbour of a segment is bounded (Vinh Kim: 2 600 events, never came back).
 import SplayTree from 'splaytree';
 import { orient2d } from 'robust-predicates';
 
@@ -1289,15 +1290,20 @@ class SweepLine {
     let nextNode = node;
     let prevSeg = undefined;
     let nextSeg = undefined;
+    // CHANGED (LEDAT-GIS): on nearly coincident edges the comparator is not consistent, and tree.prev / tree.next can go round
+    // among consumed segments for ever. More steps than nodes = such a circle.
+    let steps = this.tree.size + 1;
 
     // skip consumed segments still in tree
     while (prevSeg === undefined) {
+      if (steps-- < 0) throw new Error("Infinite loop when looking for the neighbour of a segment.");
       prevNode = this.tree.prev(prevNode);
       if (prevNode === null) prevSeg = null;else if (prevNode.key.consumedBy === undefined) prevSeg = prevNode.key;
     }
 
     // skip consumed segments still in tree
     while (nextSeg === undefined) {
+      if (steps-- < -this.tree.size) throw new Error("Infinite loop when looking for the neighbour of a segment.");
       nextNode = this.tree.next(nextNode);
       if (nextNode === null) nextSeg = null;else if (nextNode.key.consumedBy === undefined) nextSeg = nextNode.key;
     }

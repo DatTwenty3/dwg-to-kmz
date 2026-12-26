@@ -1,4 +1,5 @@
 // DwgDatabase (libredwg-web) → SrcDocument. Angles from libredwg are radians.
+import { repairVietnamese } from '@/lib/text/repair';
 import type {
   DwgArcEdge,
   DwgAttdefEntity,
@@ -682,7 +683,7 @@ export function dwgToSource(db: DwgDatabase, meta: DwgConvertMeta): SrcDocument 
     lineTypes[lt.name] = {
       elements: lt.pattern.map((p) => {
         const flag = num(p.elementTypeFlag);
-        const text = flag & 2 && p.text ? p.text : undefined;
+        const text = flag & 2 && p.text ? repairVietnamese(p.text) : undefined; // ("RANH KHAÛO SAÙT" written for a VNI font)
         return {
           length: num(p.elementLength),
           ...(text ? { text, textScale: num(p.scale) || 1, offset: [num(p.offsetX), num(p.offsetY)] as Vec2, rotation: (num(p.rotation) * 180) / Math.PI, absolute: !!(flag & 1) } : {}),

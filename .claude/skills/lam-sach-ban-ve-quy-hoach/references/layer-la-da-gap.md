@@ -235,3 +235,15 @@ Lưới tọa độ (đường thẳng đúng trục, cách đều 1.000/2.000 m
 - **`Xref_KSHT` / `KSCT` / `Khao sat`** là khảo sát hiện trạng → `HienTrang`, kể cả khi bản đồ quy hoạch nạp nó.
 - **Bản sử dụng đất không ghi năm** nằm cạnh bản 2030 và 2050 là bản nháp: chỉ dùng năm cuối.
 - Số 3 chữ số trên `Defpoints` không phải biển số tuyến: ghi vào `chap-nhan-lech.json`.
+
+## Bản hiện trạng Vinh Kim (12/2026)
+
+| Layer | Thật ra là | Xử lý |
+|---|---|---|
+| `Level 53` | số thửa, loại đất, **họ tên chủ đất**, địa chỉ (11.853 chữ) | `drop` — dữ liệu cá nhân |
+| `Level 22` | tim kênh, rạch (nét mảnh giữa dòng, cạnh chữ "Kênh", "Rạch") | `NEN_Diahinh_Timkenh` (mặt nước đã có hatch) |
+| `Level 27` | hai nét gạch qua kênh = ký hiệu cầu | `KYHIEU_Congtrinh_Cau`; cầu lấy ở khảo sát |
+| `Level 20` | chữ "Đường bê tông", "Bờ kênh"… | tự nhận (tên đường / chữ) |
+| `Level 7` | nét đứt đỏ dọc bờ sông lớn, không ghi tên | `NEN_Diahinh_Bosong`, ⚠ |
+| `ranh-ap` (1 vòng) | vòng lẻ, không trùng ranh ấp nào | `NEN_Diahinh_Ranhap`, ⚠ |
+| layer `0`, đỏ, rộng ≥ 0,9 | khung + tam giác trạm biến áp, cạnh chữ "TBA (…KVA)" | `KYHIEU_Congtrinh_Trambienap` + `point` |

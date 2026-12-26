@@ -1,6 +1,178 @@
 {
  "overrides": [
   {
+   "drawing": "02-",
+   "layer": "ranh-ap",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ranhap",
+   "look": true,
+   "why": "một vòng khép kín lẻ, không trùng ranh ấp nào trên bản đồ (ranh ấp thật ở BV_Rg_capcoso) — giữ làm nền"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_MON",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "NEN_Diahinh_Matduongdat",
+   "why": "mặt đường đất khảo sát — vùng đất lấy ở bản đồ hiện trạng 02"
+  },
+  {
+   "drawing": "02-",
+   "layer": "Level 53",
+   "action": "drop",
+   "look": true,
+   "why": "thông tin địa chính từng thửa, có họ tên chủ sử dụng đất — dữ liệu cá nhân, không phải nội dung quy hoạch"
+  },
+  {
+   "drawing": "02-",
+   "layer": "Level 22",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "NEN_Diahinh_Timkenh",
+   "why": "tim kênh, rạch (nét mảnh giữa dòng, cạnh chữ \"Kênh\", \"Rạch\") — nền địa hình; mặt nước đã có hatch"
+  },
+  {
+   "drawing": "02-",
+   "layer": "Level 7",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "NEN_Diahinh_Bosong",
+   "look": true,
+   "why": "nét đứt đỏ dọc bờ sông Cổ Chiên — nền, bản vẽ không ghi tên"
+  },
+  {
+   "drawing": "02-",
+   "layer": "Level 27",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "KYHIEU_Congtrinh_Cau",
+   "why": "hai nét gạch qua kênh = ký hiệu cầu; dữ liệu cầu lấy ở bản khảo sát"
+  },
+  {
+   "drawing": "02-",
+   "layer": "Level 46",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ranhkhaosat",
+   "why": "đường bao xã trùng ranh lập quy hoạch — nền"
+  },
+  {
+   "drawing": "02-",
+   "layer": "DUONG_DA",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Da",
+   "why": "mép đường đá — lòng đường"
+  },
+  {
+   "drawing": "02-",
+   "layer": "DAT_XD_ONT",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "BV_Vienthua",
+   "maxSize": 60,
+   "why": "vòng nhỏ vài mét, không phải thửa đất"
+  },
+  {
+   "drawing": "02-",
+   "layer": "INDUS",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Benthuy",
+   "why": "nét của ký hiệu bến phà"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "ifColor": "#ff0000",
+   "minWidth": 0.9,
+   "point": "HTKT_CD_Trambienap",
+   "why": "trạm biến áp hiện trạng (tam giác đỏ trong khung, cạnh chữ \"TBA (…KVA)\")"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "kind": "polygon",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "ifColor": "#ff0000",
+   "why": "phần tô của ký hiệu trạm biến áp"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "ifColor": "#ff0000",
+   "why": "viền phần tô của ký hiệu trạm biến áp"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Tramcapnuoc",
+   "ifColor": "#0000ff",
+   "maxSize": 60,
+   "point": "HTKT_CN_Tramcapnuoc",
+   "why": "ký hiệu trạm cấp nước (xanh, cạnh chữ \"TRẠM CẤP NƯỚC\")"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "ifColor": "#00cc99",
+   "maxSize": 60,
+   "point": "HTKT_TTLL_Buudien",
+   "gap": 10,
+   "why": "ký hiệu bưu điện (cạnh chữ \"BƯU ĐIỆN\")"
+  },
+  {
+   "drawing": "02-",
+   "layer": "HTKT_TTLL_Tram",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "maxSize": 60,
+   "point": "HTKT_TTLL_Buudien",
+   "gap": 10,
+   "why": "ký hiệu bưu điện hiện trạng"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "kind": "polyline",
+   "to": "KYHIEU_Congtrinh_Chucnang",
+   "maxSize": 50,
+   "why": "ký hiệu công trình chức năng (trường, y tế, chợ, trạm xăng, nhà thờ…) vẽ trên layer 0"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "kind": "polygon",
+   "to": "KYHIEU_Congtrinh_Chucnang",
+   "maxSize": 50,
+   "why": "ký hiệu công trình chức năng (trường, y tế, chợ, trạm xăng, nhà thờ…) vẽ trên layer 0"
+  },
+  {
+   "drawing": "02-",
+   "layer": "0",
+   "action": "keep",
+   "kind": "text",
+   "to": "BV_Chu_Chucnang",
+   "why": "số liệu dân số, diện tích từng ấp"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "NGHIA_TRANG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Nghiatrang",
+   "why": "viền nghĩa trang khảo sát — vùng đất lấy ở bản đồ hiện trạng 02"
+  },
+  {
    "drawing": "KSCT",
    "layer": "DUONG_NHUA",
    "kind": "polyline",
@@ -162,8 +334,7 @@
    "kind": "polygon",
    "action": "keep",
    "to": "KYHIEU_Congtrinh_Trambienap",
-   "point": "HTKT_CD_Trambienap",
-   "why": "ký hiệu trạm biến áp khảo sát (38 tam giác tô, cạnh chữ \"Biến thế trên cột…KVA\")"
+   "why": "ký hiệu trạm biến áp khảo sát — điểm lấy ở bản đồ hiện trạng 02 (cùng các trạm)"
   },
   {
    "drawing": "KSCT",

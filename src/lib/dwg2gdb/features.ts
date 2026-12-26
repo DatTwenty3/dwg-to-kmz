@@ -630,17 +630,29 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
     return true;
   });
   const found = new Map<string, { name: string; kind: string; at: Vec2; height: number; ref: SourceRef | null }>();
+  // The unit of the plan itself is only named in the title block (outside the boundary).
+  const unit = o.planUnit ? adminName(o.planUnit) : null;
+  // A commune has no communes inside: another name of that level is a neighbour whose label starts on this side of the
+  // boundary (Vinh Kim: "XÃ MỸ LONG").
+  const COMMUNE = /^(Xã|Phường|Thị trấn|Đặc khu)$/;
+  const neighbours = new Set<string>();
   for (const d of drawings)
     d.doc.entities.forEach((e, i) => {
       if (e.kind !== 'text' || !d.inside[i]) return;
       const a = adminName(e.text);
       if (!a) return;
       const key = foldVietnamese(a.name);
+      if (unit && COMMUNE.test(unit.kind) && COMMUNE.test(a.kind) && key !== foldVietnamese(unit.name)) {
+        neighbours.add(a.name);
+        return;
+      }
       const old = found.get(key);
       if (!taken.has(key) && (!old || e.height > old.height)) found.set(key, { ...a, at: e.position, height: e.height, ref: [d.id, i] });
     });
-  // The unit of the plan itself is only named in the title block (outside the boundary).
-  const unit = o.planUnit ? adminName(o.planUnit) : null;
+  // "THÔN RÔN" in the table of the hamlets is "ẤP THÔN RÔN" without its first word, not a second unit.
+  const names = [...taken, ...found.keys()];
+  for (const key of [...found.keys()]) if (names.some((n) => n.endsWith(` ${key}`))) found.delete(key);
+  if (neighbours.size) notes.push(`Không lấy tên ${[...neighbours].join(', ')} vào tên đơn vị hành chính: xã, phường khác với đồ án (nhãn của đơn vị giáp ranh)`);
   const ring = o.boundary ? cleanRing(o.boundary) : null;
   if (unit && ring && !taken.has(foldVietnamese(unit.name)) && !found.has(foldVietnamese(unit.name)))
     found.set(foldVietnamese(unit.name), { ...unit, at: interiorPoint(ring), height: Infinity, ref: null });

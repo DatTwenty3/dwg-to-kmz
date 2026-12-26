@@ -3,6 +3,7 @@ import { TT16_SCHEMA, tt16Wkt } from '@/lib/gdb/tt16Schema';
 import { templateAttributes } from '@/lib/dwg2gdb/plan';
 import { LAND_USE, tt16LandUse } from '@/lib/dwg2gdb/suggest';
 import { describe, expect, it } from 'vitest';
+import { locateVn2000 } from '@/lib/geo/search';
 import type { CadDocument, CadEntity, Vec2 } from '@/lib/cad/types';
 import {
   analyzeDrawings,
@@ -147,6 +148,14 @@ describe('roles', () => {
       { lng: 0, lat: 0, lon0: 105.5, province: 'Trà Vinh' },
     ];
     expect(guessesInProvince(guesses, provinceFromTexts(['TỈNH VĨNH LONG'])).map((g) => g.lon0)).toEqual([105.5]);
+  });
+  it('two former units of a merged province both fit: the KTT of the merged province first (Vinh Kim)', () => {
+    const at = locateVn2000(1_088_500, 602_500); // Trà Vinh with 105°30', the sea off Bến Tre with 105°45'
+    expect(new Set(at.map((g) => g.lon0)).size).toBeGreaterThan(1);
+    expect(guessesInProvince(at, provinceFromTexts(['TỈNH VĨNH LONG']))[0].lon0).toBe(105.5);
+    // no province in the drawings: what they mention
+    expect(guessesInProvince(at, null, ['QL.53 ĐI P.TRÀ VINH'])[0].lon0).toBe(105.5);
+    expect(guessesInProvince(at, null, ['ĐI BẾN TRE'])[0].lon0).toBe(105.75);
   });
 });
 
@@ -372,8 +381,8 @@ describe('administrative unit names', () => {
     expect(adminName('KHÓM 3')).toEqual({ name: 'KHÓM 3', kind: 'Khóm' });
     expect(adminName('ẤP 12B')).toEqual({ name: 'ẤP 12B', kind: 'Ấp' });
     expect(adminName('XÓM CHÙA')?.kind).toBe('Xóm');
-    expect(adminName('BẢN MƯỜNG')?.kind).toBe('Bản');
-    for (const t of ['ẤP', 'P. 7', 'KHÓM 1234', 'BẢN ĐỒ VỊ TRÍ', 'BẢN VẼ SỐ 5', 'LÀNG NGHỀ GỐM', 'KHÓM 3 VÀ KHÓM 4']) expect(adminName(t), t).toBeNull();
+    expect(adminName('BẢN MƯỜNG')?.kind).toBe('Bản'); for (const t of ['TT. PHÁT DIỆM', 'TT. VĂN ĐIỂN', 'TT. TRÀ CÚ']) expect(adminName(t)?.kind, t).toBe('Thị trấn');
+    for (const t of ['ẤP', 'P. 7', 'KHÓM 1234', 'BẢN ĐỒ VỊ TRÍ', 'BẢN VẼ SỐ 5', 'LÀNG NGHỀ GỐM', 'KHÓM 3 VÀ KHÓM 4', 'TT. DƯỠNG SINH', 'TT. VĂN HÓA XÃ']) expect(adminName(t), t).toBeNull();
     expect(adminName('XÃ NHỊ TRƯỜNG VÀ\nXÃ TẬP SƠN')).toBeNull();
     expect(adminName('HƯỚNG ĐI\nXÃ NHỊ TRƯỜNG')).toBeNull();
     expect(adminName('ÁP LỰC NƯỚC')).toBeNull();

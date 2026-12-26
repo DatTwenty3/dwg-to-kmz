@@ -15,7 +15,7 @@ import { pickSection } from './section';
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import { compactName, houseSized, isNeutralLayer, LAND_USE_M1, layerLandUse, prettyLayer, sameLandUse, suggest, type GeomKind } from './suggest';
 import { retarget, templateLookup, type MappingEntry, type MappingTemplate, type SavedEntry, type TargetDb, type TemplateRule } from './template';
-import { placeXref, resolveXref, xrefNameRole, xrefOwners, type FolderFile, type MainDrawing } from './xrefs';
+import { isSurveyXref, placeXref, resolveXref, xrefNameRole, xrefOwners, xrefSheetRole, type FolderFile, type MainDrawing } from './xrefs';
 
 export * from './cadLayers';
 export * from './color';
@@ -93,7 +93,14 @@ export async function loadFolder(
   onProgress?: (done: number, total: number, name: string) => void,
 ): Promise<LoadedFolder> {
   const cad = files.filter((f) => /\.(dwg|dxf)$/i.test(f.name));
-  const isXrefName = (f: FolderFile) => guessRole(f.name, []).role === 'xref';
+  // A map sheet named like an xref ("XREF-VinhKim-QH03-SO DO TO CHUC KHONG GIAN.dwg") is a drawing of its own when the
+  // folder has no other map of that kind: read as a base of the road map, its land use would be dropped as a repeated one.
+  const kindsOfMaps = new Set(cad.map((f) => guessRole(f.name, []).role));
+  const isSheet = (f: FolderFile) => {
+    const role = xrefSheetRole(f.name);
+    return role !== null && !kindsOfMaps.has(role);
+  };
+  const isXrefName = (f: FolderFile) => guessRole(f.name, []).role === 'xref' && !isSheet(f);
   // A folder (or a single file) with nothing but xref-named files — "XRED_GIAO THONG.dwg" on its own — has no main
   // drawing for them to hang on: they are the drawings.
   const onlyXrefs = cad.length > 0 && cad.every(isXrefName);
@@ -126,7 +133,7 @@ export async function loadFolder(
       if (!t || t.id === f.id || !namedIds.has(t.id) || !docs.has(t.id)) continue;
       // Two drawings loading each other: neither is demoted.
       if ((docs.get(t.id)?.xrefs ?? []).some((y) => resolveXref(y.name, t.path, cad)?.id === f.id)) continue;
-      if (!roleById(guessRole(t.name, drawingTexts(docs.get(t.id)!)).role).db) asXref.add(t.id);
+      if (!isSheet(t) && !roleById(guessRole(t.name, drawingTexts(docs.get(t.id)!)).role).db) asXref.add(t.id);
     }
   const mains = named.filter((f) => !asXref.has(f.id) && !unreadable.has(f.id));
   const mainIds = new Set(mains.map((f) => f.id));
@@ -179,7 +186,8 @@ export async function loadFolder(
     const host = main.find((m) => m.id === owner.id)!;
     // An xref named after a map kind of its own ("Xr_Nen Hien Trang" → hiện trạng) keeps that kind.
     const named = xrefNameRole(f.name);
-    const role = roleById(named).db ? named : owner.role;
+    const keepsOwner = isSurveyXref(f.name) && roleById(owner.role).db === 'HienTrang';
+    const role = roleById(named).db && !keepsOwner ? named : owner.role;
     xrefDrawings.push({
       id,
       name: f.name,
@@ -295,7 +303,7 @@ export function analyzeDrawings(parsed: ParsedDrawing[], section?: number | null
   }
   for (const p of parsed) {
     const g = p.owner
-      ? { role: upgraded.has(p.owner.id) ? ('qh-sdd' as RoleId) : p.owner.role, title: null, year: null }
+      ? { role: upgraded.has(p.owner.id) && roleById(p.owner.role).db !== 'HienTrang' ? ('qh-sdd' as RoleId) : p.owner.role, title: null, year: null }
       : upgraded.has(p.id)
         ? { ...guessed.get(p.id)!, role: 'qh-sdd' as RoleId }
         : guessed.get(p.id)!;
@@ -329,6 +337,15 @@ export function analyzeDrawings(parsed: ParsedDrawing[], section?: number | null
       d.note = `Đã có bản đồ năm ${later.year} (${later.name})`;
     }
   }
+  // A land-use map without a year next to staged ones (2030 and 2050) is the draft they were made from (Nhị Trường: 04, 04A, 04B).
+  const staged = drawings.filter((o) => !o.owner && o.role === 'qh-sdd' && o.year !== null && o.inside > 0);
+  if (new Set(staged.map((o) => o.year)).size > 1)
+    for (const d of drawings) {
+      if (!d.included || d.owner || d.role !== 'qh-sdd' || d.year !== null) continue;
+      const last = staged.reduce((a, b) => (b.year! > a.year! ? b : a));
+      d.included = false;
+      d.note = `Đã có bản đồ theo giai đoạn, dùng năm ${last.year} (${last.name})`;
+    }
   // An xref follows its owner.
   for (const d of drawings) {
     const o = d.owner && drawings.find((x) => x.id === d.owner!.id);

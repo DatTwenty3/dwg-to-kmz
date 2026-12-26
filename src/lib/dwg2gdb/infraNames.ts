@@ -145,6 +145,19 @@ const DOMAIN_NAMED: Record<string, { domain: string; rules: [RegExp, string][]; 
     fallback: 'Trạm thông tin',
   },
 };
+// Vinh Kim: the anchors on HTKT_GT_Bencang ("BẾN THỦY NỘI ĐỊA"). No fallback: what the label does not say stays as drawn.
+DOMAIN_NAMED.CongTrinhGiaoThong_P = {
+  domain: 'CongTrinhGiaoThong',
+  rules: [
+    [/ben (tau )?(thuy|thuyen)|benthuy/, 'Bến thuyền'],
+    [/ben pha/, 'Bến phà'],
+    [/ben xe/, 'Bến xe khách, bus liên vùng, quốc tế'],
+    [/bai (do |dau )?xe/, 'Bãi đỗ xe'],
+    [/xang dau|cay xang/, 'Trạm bán xăng dầu'],
+  ],
+  fallback: '',
+};
+DOMAIN_NAMED.CongTrinhGiaoThong_A = DOMAIN_NAMED.CongTrinhGiaoThong_P;
 DOMAIN_NAMED.CongtrinhCapNuocPCCC_A = DOMAIN_NAMED.CongtrinhCapNuocPCCC_P;
 DOMAIN_NAMED.CongTrinhThongTin_A = DOMAIN_NAMED.CongTrinhThongTin_P;
 
@@ -284,6 +297,8 @@ export function muc8Name(cls: string, label: string, attrs: Record<string, strin
     case 'CongTrinhTNTvaVSMT_P':
     case 'CongTrinhThongTin_P':
     case 'CongTrinhThongTin_A':
+    case 'CongTrinhGiaoThong_P':
+    case 'CongTrinhGiaoThong_A':
       return domainNamed(cls, label);
     case 'TenDonViHanhChinh_P':
       return placeName(label, String(attrs.tenDoiTuong ?? ''));

@@ -21,6 +21,7 @@ Một quyết định (`CleanOverride`):
 | `to` | keep: tên layer đích (theo chuẩn: `DAT_NNK_Tronglua`, `HTKT_CD_Duongday22kV`, `HTKT_TN_Tuyen_Nuocmua`, `BV_Rg_lapquyhoach`…) |
 | `color` | keep: màu `#rrggbb` (mặc định giữ màu đối tượng; vùng đất: nên dùng đúng ACI Phụ lục I) — đây là màu **ghi ra**, không phải điều kiện lọc |
 | `ifColor` | chỉ áp cho đối tượng có màu gốc `#rrggbb` này (một layer gộp nhiều thứ phân biệt bằng màu — Hàm Giang: `BO_DAT` = nét khảo sát xám + bờ sông hồng + ranh khảo sát đỏ) |
+| `ifLine` | regex (không phân biệt hoa thường) so với **kiểu nét** của đường: tách ống nước `DASHDOT` khỏi ký hiệu trên layer `0` (Vinh Kim 07), hành lang an toàn `HIDDEN` khỏi tim tuyến 110 kV (Nhị Trường 03) |
 | `maxSize` / `minSize` | chỉ đối tượng có khung bao lớn nhất ≤ / ≥ số mét này (ký hiệu 30 m và khung bản vẽ 18 km cùng một layer) |
 | `maxWidth` / `minWidth` | chỉ polyline có độ rộng ≤ / ≥ số mét này (tim đường nét rộng, hai mép đường nét mảnh trên cùng layer) |
 | `point` | keep: thêm **một POINT cho mỗi ký hiệu** vào layer này (các mảnh cách nhau ≤ `gap` m là một ký hiệu); hình vẽ của ký hiệu vẫn nằm ở `to` (nên là `KYHIEU_Congtrinh_…`) |

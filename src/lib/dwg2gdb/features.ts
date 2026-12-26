@@ -12,7 +12,7 @@ import { chainIds, layerRank, layerSurface, parseBridgeText, parseRoadText, pars
 import { domainCode } from '@/lib/gdb/tt16Schema';
 import { entryFor, reassignKey, targetOption, type MappingEntry, type ReassignEntry } from './template';
 import { areaLabels, nameOfArea, type AreaLabels } from './areaNames';
-import { mergeOverlappingAreas } from './overlap';
+import { crossingOutlines, mergeOverlappingAreas } from './overlap';
 import { roleById } from './roles';
 import { ROAD_LAND_NOTE } from './roadLand';
 import { fixTopology, topologyNotes } from './topology';
@@ -652,6 +652,14 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
 
   // Ranh giới quy hoạch: the detected boundary when no layer was mapped to it.
   const ranhPath = 'QuyHoach/ViTriRanhGioi/RanhGioiQuyHoach_A';
+  const outlines = byTarget.get(ranhPath);
+  if (ring && outlines) {
+    const foreign = new Set(crossingOutlines(outlines.features, closeRing(ring)));
+    if (foreign.size) {
+      outlines.features = outlines.features.filter((f) => !foreign.has(f));
+      notes.push(`Bỏ ${foreign.size} vùng khỏi RanhGioiQuyHoach_A vì cắt ngang ranh lập quy hoạch (ranh của dự án khác) — nên xem lại layer ranh trong bảng ghép`);
+    }
+  }
   if (o.boundary && !byTarget.get(ranhPath)?.features.length) {
     const ring = cleanRing(o.boundary);
     if (ring) {
@@ -722,11 +730,13 @@ export function buildFeatures(drawings: DrawingInput[], mapping: Map<string, Map
  */
 export function appendixNames(classes: ClassData[]): number {
   let renamed = 0;
-  for (const c of classes) {
-    if (c.cls !== 'ChucNangSuDungDat_A') continue;
+  const land = classes.filter((c) => c.cls === 'ChucNangSuDungDat_A');
+  // The two databases belong to one plan: a survey without a coloured hatch (Vinh Kim) is named in the Mục of the other one.
+  const shared = land.flatMap((c) => c.styles).find((s) => s.symbol)?.symbol?.section;
+  for (const c of land) {
     const to = new Map<string, string>();
     // A category without a symbol of its own (cây lâu năm in Mục 7) is read in the Mục of the others.
-    const section = c.styles.find((s) => s.symbol)?.symbol?.section;
+    const section = c.styles.find((s) => s.symbol)?.symbol?.section ?? shared;
     for (const s of c.styles) {
       const own = s.symbol?.section ?? section;
       if (!s.phanLoai || own === undefined) continue;

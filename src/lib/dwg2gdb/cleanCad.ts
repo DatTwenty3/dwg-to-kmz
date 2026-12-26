@@ -13,6 +13,7 @@ import { findLabelBoxesAcross, LABEL_BOX_LAYER, LABEL_BOX_REASON } from './label
 import type { DrawingInput } from './features';
 import { entityRowKey } from './inventory';
 import { parseRoadText, parseRouteSign } from './roads';
+import { provinceFromTexts } from './place';
 import { CANONICAL_TITLE, findTitle, guessRole, roleById, type DbName, type RoleId } from './roles';
 import { compactName, LAND_USE_M1, parseTarget, prettyLayer, tt16LandUse } from './suggest';
 import { objectKey } from './summary';
@@ -51,6 +52,9 @@ export interface CleanOverride {
   /** Match only entities of this colour (#rrggbb, case-insensitive): one layer may hold several things told apart by colour
    *  (Hàm Giang: BO_DAT holds the whole survey — grey linework, magenta river banks, a red survey boundary). */
   ifColor?: string;
+  /** Match only lines whose line type matches this regular expression, case-insensitive (Nhị Trường: a "HTKT_CD_Tuyen 110 kV" layer
+   *  holds the line itself, "HT_Điện_110kV", and the two edges of its safety corridor, "HIDDEN"). */
+  ifLine?: string;
   /** Match only objects whose larger side is at most / at least this (metres): the symbols of a layer that also holds the network
    *  (An Trường QH08: the post offices on the cable layer; QH010: 22 m outlets on the pipe layer). */
   maxSize?: number;
@@ -571,14 +575,14 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
       if (e.kind === 'polyline' && e.leader) return inside ? { layer: LEADER_LAYER, color: aciHex(8), why: 'đường dẫn của chữ chú thích (mũi tên chỉ công trình) — web app đọc tên công trình theo đầu mũi tên' } : { drop: 'đường dẫn chú thích ngoài ranh' };
       // Geometry says it before any decision by layer: a decision sends layer 0 to the base, but its leader lines are not base.
       if (isLeaderLine(e, boundary)) return { drop: 'đường dẫn chú thích (nét thẳng vuông góc khung giấy, kéo từ địa điểm ra ô ghi chú ngoài ranh)' };
-      const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && (!o.ifColor || o.ifColor.toLowerCase() === (e.color ?? '').toLowerCase()) && matchesLayer(o.layer, e.layer) && matchesSize(o, e));
+      const ov = overrides.find((o) => (!o.drawing || d.name.toLowerCase().includes(o.drawing.toLowerCase())) && (!o.kind || o.kind === e.kind) && (!o.ifColor || o.ifColor.toLowerCase() === (e.color ?? '').toLowerCase()) && (!o.ifLine || (e.kind === 'polyline' && new RegExp(o.ifLine, 'i').test(e.lineType ?? ''))) && matchesLayer(o.layer, e.layer) && matchesSize(o, e));
       if (ov) {
         if (ov.action === 'drop') return { drop: ov.why ?? 'bỏ theo quyết định', look: ov.look };
         // A decision that sends the labels of a survey layer to the base keeps the road names out of it: the web app reads
         // the name of a road from the text along it, never from a base layer (Hàm Giang: "QL53 (ĐƯỜNG NHỰA)" in BO_DAT).
         // Only a text that names a route leaves the base — not the surface notes of the survey ("đường đất" ×245 at Ngũ Lạc).
         if (ov.to && e.kind === 'text' && ov.to.startsWith('NEN_') && ROAD_NAME.test(norm(e.text)) && parseRoadText(e.text)?.name) return { layer: 'HTKT_GT_Tenduong', why: 'tên đường (trong layer nền khảo sát)' };
-        if (ov.to) return { layer: ov.to, color: ov.color, why: ov.why ?? 'theo quyết định', look: ov.look, ...(ov.point && e.kind !== 'text' ? { symbol: ov } : {}) };
+        if (ov.to) return { layer: ov.to, color: ov.color, why: ov.why ?? 'theo quyết định', look: ov.look, ...(ov.point && (e.kind !== 'text' || ov.kind === 'text') ? { symbol: ov } : {}) };
       }
       if (options.keepBase && /giaithua/.test(c)) return { layer: e.kind === 'text' ? 'NEN_Giaithua_Chu' : 'NEN_Giaithua', color: aciHex(8), why: 'nền giải thửa (địa chính) — giữ làm nền (hiện sẵn, nằm dưới cùng)' };
       if (isSheetFrameOnBoundaryLayer(e, !d.inside[i])) return { drop: 'khung bảng / mẫu chú giải (hình chữ nhật thẳng trục trên layer ranh hoặc ngoài ranh — ranh, đường thật không bao giờ như vậy)' };
@@ -834,14 +838,21 @@ export function cleanDocument(drawings: CleanDrawing[], mapping: Map<string, Map
  * ("QUY HOẠCH CHUNG XÃ …": it tells the Mục of Phụ lục I and the commune), written above the area on layer
  * BV_Ten_Banve (kept in the clean drawing, not dropped as "frame text").
  */
-export function addTitleBlock(doc: CadDocument, role: RoleId, originalTexts: readonly string[]): string[] {
+export function addTitleBlock(doc: CadDocument, role: RoleId, originalTexts: readonly string[], folderTexts: readonly string[] = []): string[] {
   const lines: string[] = [];
   const own = findTitle([...originalTexts]);
   lines.push(own && guessRole('', [own]).role === role ? own.replace(/\s+/g, ' ').trim() : (CANONICAL_TITLE[role] ?? own ?? ''));
-  const plan = originalTexts
-    .map((t) => t.replace(/\s+/g, ' ').trim())
-    .filter((t) => t.length <= 200 && /^(quy hoach|do an) (chung|phan khu|chi tiet|xay dung)/.test(foldVietnamese(t)));
-  for (const t of plan.sort((x, y) => y.length - x.length).slice(0, 1)) lines.push(t);
+  const planOf = (texts: readonly string[]) =>
+    texts
+      .map((t) => t.replace(/\s+/g, ' ').trim())
+      .filter((t) => t.length <= 200 && /^(quy hoach|do an) (chung|phan khu|chi tiet|xay dung)/.test(foldVietnamese(t)))
+      .sort((x, y) => y.length - x.length)[0];
+  // The title often stands in one sheet only (or in a title-block file): every clean map carries it, with the province —
+  // without it the web app guesses the KTT from the position alone (Nhị Trường: 105° instead of 105°30').
+  const plan = planOf(originalTexts) ?? planOf(folderTexts);
+  if (plan) lines.push(plan);
+  const province = provinceFromTexts([...originalTexts]) ?? provinceFromTexts([...folderTexts]);
+  if (province && !provinceFromTexts(lines)) lines.push((/^TP\. /.test(province.name) ? province.name.replace(/^TP\. /, 'Thành phố ') : `Tỉnh ${province.name}`).toUpperCase());
   const text = lines.filter(Boolean);
   if (!text.length) return [];
   const [[x0, y0], [x1, y1]] = doc.bbox;

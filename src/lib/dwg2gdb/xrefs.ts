@@ -28,12 +28,27 @@ export function resolveXref(xrefName: string, hostPath: string, files: FolderFil
   return (hit && hit.size !== undefined && same.find((f) => f.size === hit.size)) || hit;
 }
 
+const bareXrefName = (name: string) => name.replace(/\.(dwg|dxf)$/i, '').replace(/^(xref|xred|xr)[\s_-]*/i, '');
+
+/** A survey of the commune as it stands: "Xr_Khao sat…", "Xref_KSHT XA …" (khảo sát hiện trạng), "Xref_KSCT …" (chi tiết). */
+export const isSurveyXref = (name: string) => /^(khao ?sat|ks(ht|ct|dh))(?![a-z])/.test(foldVietnamese(bareXrefName(name)));
+
+/**
+ * Kind of a map SHEET that is named like an xref because the other sheets load it ("XREF-VinhKim-QH03-SO DO TO CHUC KHONG
+ * GIAN_V1.1.dwg"), else null: a base ("Xr_nen giao thong") says no "bản đồ" / "sơ đồ".
+ */
+export function xrefSheetRole(name: string): RoleId | null {
+  const bare = bareXrefName(name);
+  if (!/(^|[^a-z])(ban do|so do)(?![a-z])/.test(foldVietnamese(bare))) return null;
+  const role = guessRole(bare, []).role;
+  return roleById(role).db ? role : null;
+}
+
 /** Role suggested by the xref's own name, without its "Xr_" prefix ("Xr_nen giao thong" → giao thông). */
 export function xrefNameRole(name: string): RoleId {
-  const bare = name.replace(/\.(dwg|dxf)$/i, '').replace(/^(xref|xred|xr)[\s_-]*/i, '');
-  const role = guessRole(bare, []).role;
+  const role = guessRole(bareXrefName(name), []).role;
   // A survey ("Xr_Khao sat": houses, poles, bridges as they stand) shows the existing state, whatever map loads it.
-  return !roleById(role).db && /^khao ?sat/.test(foldVietnamese(bare)) ? 'ht-sdd' : role;
+  return !roleById(role).db && isSurveyXref(name) ? 'ht-sdd' : role;
 }
 
 export interface MainDrawing {
@@ -52,9 +67,10 @@ export function xrefOwners(reach: Map<string, MainDrawing[]>, xrefFiles: Map<str
     const useful = mains.filter((m) => roleById(m.role).db);
     if (!f || !useful.length) continue;
     const named = xrefNameRole(f.name);
-    const hien = /hien ?trang/.test(foldVietnamese(f.name));
+    const survey = isSurveyXref(f.name);
+    const hien = survey || /hien ?trang/.test(foldVietnamese(f.name));
     const score = (m: MainDrawing) =>
-      (m.role === named ? 100 : 0) + (m.role === (hien ? 'ht-sdd' : 'qh-sdd') ? 50 : 0) + (m.role === 'ht-sdd' || m.role === 'qh-sdd' ? 20 : 0) + (m.year ?? 0) / 1000;
+      (m.role === named || (survey && roleById(m.role).db === 'HienTrang') ? 100 : 0) + (m.role === (hien ? 'ht-sdd' : 'qh-sdd') ? 50 : 0) + (m.role === 'ht-sdd' || m.role === 'qh-sdd' ? 20 : m.role === 'qh-ktcq' ? 10 : 0) + (m.year ?? 0) / 1000;
     out.set(id, [...useful].sort((a, b) => score(b) - score(a))[0]);
   }
   return out;

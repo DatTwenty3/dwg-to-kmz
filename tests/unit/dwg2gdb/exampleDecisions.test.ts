@@ -19,6 +19,7 @@ describe('example quyet-dinh files', () => {
         if (o.action === 'keep') expect(typeof o.to).toBe('string');
         if (o.kind !== undefined) expect(KINDS.has(o.kind as string)).toBe(true);
         if (o.color !== undefined) expect(o.color).toMatch(/^#[0-9a-f]{6}$/i);
+        if (o.ifLine !== undefined) expect(() => new RegExp(o.ifLine as string, 'i')).not.toThrow();
         expect(String(o.why ?? '').length).toBeGreaterThan(3); // every decision says why
       }
     });
@@ -31,7 +32,7 @@ describe('example chap-nhan-lech files', () => {
       const m = JSON.parse(readFileSync(`${DIR}/${f}`, 'utf8')) as Record<string, string>;
       for (const [k, why] of Object.entries(m)) {
         // A class ("HienTrang/Nhom/Lop") or one of the counts the gate also compares ("chữ biển số").
-        expect(k).toMatch(/^((HienTrang|QuyHoach|NenDiaHinh|MocGioi)\/[A-Za-z0-9_]+\/[A-Za-z0-9_]+|chữ biển số)$/);
+        expect(k).toMatch(/^((HienTrang|QuyHoach|NenDiaHinh|MocGioi)\/[A-Za-z0-9_]+\/[A-Za-z0-9_]+|chữ biển số|chữ tên đường|chấm ranh)$/);
         expect(why.length).toBeGreaterThan(30); // a concrete reason, not "ok"
       }
     });

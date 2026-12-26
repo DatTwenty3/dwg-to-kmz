@@ -284,7 +284,7 @@ export const isAnnotationLayer = (compact: string) => NEVER.test(compact) || com
  * — not the boundary of a neighbouring or already approved plan.
  */
 export const PLAN_BOUNDARY_LAYER =
-  /^(?!.*(?:daduyet|pheduyet|lancan|giapranh|tiepgiap)).*(?:rglap|ranh\w*lap|lapquyhoach|ranh(?:gioi)?(?:quyhoach|qh|nghiencuu|nc$|thietke|duan|khudat|doan)|rgqh|rgnc|phamvi(?:nghiencuu|quyhoach|qh|lap)|pvnc|pvqh)/;
+  /^(?!kyhieu)(?!.*(?:daduyet|pheduyet|lancan|giapranh|tiepgiap|duan(?:dien|nangluong))).*(?:rglap|ranh\w*lap|lapquyhoach|ranh(?:gioi)?(?:quyhoach|qh|nghiencuu|nc$|thietke|duan|khudat|doan)|rgqh|rgnc|phamvi(?:nghiencuu|quyhoach|qh|lap)|pvnc|pvqh)/;
 const BOUNDARY_ADMIN = /rgcapcoso|rgcap(xa|huyen|tinh)|ranh(gioi)?(xa(?!y)|phuong|thitran|huyen|tinh(?!khong)|hanhchinh)|diagioi|rg(xa|huyen|tinh|hc)\b|ranhap(?!luc)|rgap(?!luc)/;
 /** Lines of a survey or of the parcels that hold the word "ranh" but are no boundary a class is made for. */
 const PARCEL_EDGE = /ranh(gioi)?(lo|thua|dat|nha|phubemat|thucvat|khaosat|nuocmat|chu|canh)|ranhddc|netbao/;
@@ -563,6 +563,10 @@ export function suggest(roleId: RoleId, layer: string, kind: GeomKind, facts: La
   if (/^ktcq(nha|congtrinh)/.test(c) && (kind === 'A' || (kind === 'L' && (facts.closedShare ?? 0) >= 0.5)))
     return at({ theme: 'ktcq', cls: 'CongTrinh_A', phanLoai: /bankienco|bkc/.test(c) ? 'Nhà bán kiên cố' : /kienco/.test(c) ? 'Nhà kiên cố' : /tam/.test(c) ? 'Nhà tạm' : 'Công trình xây dựng' }, 'Nhà / công trình (layer KTCQ_… của bản vẽ đã chuẩn hóa)');
   if (/nenbetong|kebetong/.test(c)) return none('Sân / nền / kè bê tông (hình khép kín nhỏ) — không phải đường');
+
+  // The edges of the safety corridor of a power line, a canal… ("Hành lang an toàn đường điện 110 kV") are no line of that network.
+  if (/hanhlang(antoan|baove|luoidien|dien|tuyendien)/.test(c) && kind === 'L')
+    return at({ theme: 'cg', cls: 'HanhLangAnToan_L', phanLoai: 'Hành lang an toàn' }, 'Hành lang an toàn (theo tên layer)');
 
   // The network written in the name (Thông tư 16 and the cleaned drawings: HTKT_<CD|CN|TN|TTLL>_…) wins over the words in the
   // rest of the name ("Duongday" is a power line, not a road) and over the kind of map the layer is drawn on.

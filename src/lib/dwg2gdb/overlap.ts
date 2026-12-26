@@ -22,6 +22,26 @@ const ring = (r: number[][]): number => {
 const polyArea = (p: Poly): number => p.reduce((t, r, k) => t + (k === 0 ? ring(r) : -ring(r)), 0);
 export const multiArea = (m: Multi): number => m.reduce((t, p) => t + polyArea(p), 0);
 
+/**
+ * The planning boundary is one outline that everything is clipped to, so the outline of something else that crosses it (a wind
+ * farm "ranh dự án" running out of the commune) must not be united with it. Those outlines: they share ground with `boundary`
+ * and stick out of it by more than 5 % of its area. A second, separate zone of the plan shares no ground and stays.
+ */
+export function crossingOutlines(features: GisFeature[], boundary: number[][]): GisFeature[] {
+  const area = ring(boundary);
+  if (!(area > 0)) return [];
+  return features.filter((f) => {
+    if (f.geometry.type !== 'MultiPolygon') return false;
+    try {
+      const m = f.geometry.coordinates as Multi;
+      const shared = multiArea(polygonClipping.intersection(m as never, [boundary] as never) as Multi);
+      return shared > MIN_OVERLAP_M2 && multiArea(m) - shared > area * 0.05;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function bounds(m: Multi): [number, number, number, number] {
   let x0 = Infinity;
   let y0 = Infinity;

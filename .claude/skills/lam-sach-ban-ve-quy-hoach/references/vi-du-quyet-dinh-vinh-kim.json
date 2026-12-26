@@ -1,0 +1,433 @@
+{
+ "overrides": [
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_NHUA",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Nhua",
+   "why": "hai mép mặt đường nhựa khảo sát (nét song song) — lòng đường, không phải tim đường"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_BETONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Betong",
+   "why": "hai mép mặt đường bê tông khảo sát — lòng đường"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_MON",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Dat",
+   "why": "hai mép đường mòn, đường đất khảo sát — lòng đường"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_DA",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Longduong_Da",
+   "why": "hai mép đường đá khảo sát — lòng đường"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "CAU BE TONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Cau_Betong",
+   "why": "cầu bê tông hiện trạng (vẽ bằng nét)"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "CAU BE TONG",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "tên cầu; lẫn vài nhãn loại đất"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "KS_CAU-CONG",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Cau_Cong",
+   "why": "cầu, cống khảo sát"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_DIEN",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Cotdien",
+   "maxSize": 60,
+   "why": "ký hiệu cột điện khảo sát (vài mét, rời nhau) — nền đo đạc, không phải tuyến điện"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_DIEN",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Duongdien",
+   "why": "đoạn dây điện khảo sát lẻ — nền đo đạc"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "MUONG_AO",
+   "action": "keep",
+   "to": "NEN_Diahinh_Muongao",
+   "look": true,
+   "why": "bờ ao, mương khảo sát — nền địa hình, không phải vùng đất sông suối"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "SONG_HO",
+   "action": "keep",
+   "to": "NEN_Diahinh_Songho",
+   "why": "mép sông, kênh — nền đo đạc"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "CAODO",
+   "action": "keep",
+   "to": "NEN_Diahinh_Caodo",
+   "why": "cao độ điểm đo — nền địa hình"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "KS_GhiChu",
+   "kind": "text",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ghichu",
+   "why": "nhãn khảo sát từng khoanh (RUỘNG LÚA, AO…); tên đường trong layer vẫn được tách ra"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "/^KS_MO XAY/i",
+   "action": "keep",
+   "to": "NEN_Diahinh_Moma",
+   "why": "mộ xây, tượng đài — ký hiệu đo đạc"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "TUONG_RAO_RANH",
+   "action": "keep",
+   "to": "NEN_Diahinh_Tuongrao",
+   "why": "tường rào, hàng rào — chi tiết đo đạc"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "/^(NEN BE TONG|Viahe|HO GA|BON CAY|block-kihieu|CAY DUA)$/i",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "NEN_Diahinh_Chitiet",
+   "why": "chi tiết đo đạc (sân, vỉa hè, bồn cây, nắp hố, ký hiệu cây)"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "/^BO DAT_RANH/i",
+   "action": "keep",
+   "to": "NEN_Diahinh_Bodat",
+   "why": "bờ đất, ranh ruộng vườn khảo sát — nền, không phải vùng cây lâu năm"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "KH",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "NEN_Diahinh_Kh",
+   "look": true,
+   "why": "mảnh hatch 1–5 m của ký hiệu khảo sát — không phải đất"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "KS_CD_HD",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "NEN_Diahinh_Chitiet",
+   "why": "mảnh hatch ký hiệu khảo sát"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "/^RANH ?(GIOI)? ?KHAO ?SAT$/i",
+   "action": "keep",
+   "to": "NEN_Diahinh_Ranhkhaosat",
+   "why": "ranh khảo sát"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_DIEN",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "point": "HTKT_CD_Trambienap",
+   "why": "ký hiệu trạm biến áp khảo sát (38 tam giác tô, cạnh chữ \"Biến thế trên cột…KVA\")"
+  },
+  {
+   "drawing": "KSCT",
+   "layer": "DUONG_DIEN",
+   "kind": "text",
+   "action": "keep",
+   "to": "HTKT_CD_Ghichu",
+   "why": "công suất trạm biến áp (\"Biến thế trên cột 1 bình 250KVA\")"
+  },
+  {
+   "layer": "TRU PHAT SONG",
+   "kind": "text",
+   "action": "keep",
+   "to": "HTKT_TTLL_Ghichu",
+   "point": "HTKT_TTLL_TramBTS",
+   "gap": 0.5,
+   "why": "chữ \"trụ phát sóng\" tại vị trí trụ"
+  },
+  {
+   "drawing": "05-",
+   "layer": "GT-mat cat",
+   "action": "keep",
+   "to": "KYHIEU_Matcat",
+   "why": "ký hiệu vị trí mặt cắt đường (mũi tên + số) — không phải tuyến đường"
+  },
+  {
+   "layer": "GT-mat cat",
+   "action": "drop",
+   "why": "ký hiệu mặt cắt chép từ bản đồ giao thông"
+  },
+  {
+   "drawing": "05-",
+   "layer": "@HT Trung tam",
+   "action": "keep",
+   "to": "KYHIEU_Diemdancu",
+   "why": "vòng tròn điểm dân cư tập trung"
+  },
+  {
+   "layer": "@HT Trung tam",
+   "action": "drop",
+   "why": "vòng tròn điểm dân cư chép từ sơ đồ nền"
+  },
+  {
+   "drawing": "05-",
+   "layer": "/^(35|26|XRef|DAT_XD_Tongiao)$/i",
+   "action": "drop",
+   "why": "nét của sơ đồ nền (hành lang điểm dân cư, ranh dự án điện gió, khung xref) chép sang bản đồ hạ tầng — giữ ở bản đồ sử dụng đất"
+  },
+  {
+   "drawing": "06-",
+   "layer": "/^(35|26|XRef|DAT_XD_Tongiao)$/i",
+   "action": "drop",
+   "why": "nét của sơ đồ nền (hành lang điểm dân cư, ranh dự án điện gió, khung xref) chép sang bản đồ hạ tầng — giữ ở bản đồ sử dụng đất"
+  },
+  {
+   "drawing": "07-",
+   "layer": "/^(35|26|XRef|DAT_XD_Tongiao)$/i",
+   "action": "drop",
+   "why": "nét của sơ đồ nền (hành lang điểm dân cư, ranh dự án điện gió, khung xref) chép sang bản đồ hạ tầng — giữ ở bản đồ sử dụng đất"
+  },
+  {
+   "drawing": "08-",
+   "layer": "/^(35|26|XRef|DAT_XD_Tongiao)$/i",
+   "action": "drop",
+   "why": "nét của sơ đồ nền (hành lang điểm dân cư, ranh dự án điện gió, khung xref) chép sang bản đồ hạ tầng — giữ ở bản đồ sử dụng đất"
+  },
+  {
+   "drawing": "09-",
+   "layer": "/^(35|26|XRef|DAT_XD_Tongiao)$/i",
+   "action": "drop",
+   "why": "nét của sơ đồ nền (hành lang điểm dân cư, ranh dự án điện gió, khung xref) chép sang bản đồ hạ tầng — giữ ở bản đồ sử dụng đất"
+  },
+  {
+   "drawing": "06-",
+   "layer": "TH_Cống thoát nước chung",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Miengxa",
+   "maxSize": 25,
+   "point": "HTKT_TN_Miengxa_Nuocmua",
+   "gap": 0.3,
+   "why": "ký hiệu miệng xả ở đầu cống (chú giải \"MIỆNG XẢ\")"
+  },
+  {
+   "drawing": "06-",
+   "layer": "TH_Cống thoát nước chung",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_TN_Tuyen_Nuocmua_Chung",
+   "look": true,
+   "why": "mương / cống thoát nước chung (mưa + thải) — xếp vào mạng thoát nước mưa"
+  },
+  {
+   "drawing": "06-",
+   "layer": "0",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Tramxulynuocthai",
+   "maxSize": 60,
+   "point": "HTKT_TN_Tramxulynuocthai",
+   "gap": 10,
+   "why": "ký hiệu trạm xử lý nước thải (cạnh chữ \"KHU XLNT\")"
+  },
+  {
+   "drawing": "07-",
+   "layer": "0",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_CN_Ongcapnuoc",
+   "ifLine": "dashdot",
+   "why": "đường ống cấp nước quy hoạch (xanh, rộng 10 m, nét DASHDOT) vẽ trên layer 0"
+  },
+  {
+   "drawing": "07-",
+   "layer": "0",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Tramcapnuoc",
+   "ifColor": "#0000ff",
+   "why": "ký hiệu trạm cấp nước (tam giác + ô vuông); điểm lấy ở bản đồ sử dụng đất"
+  },
+  {
+   "drawing": "08-",
+   "layer": "EE-22",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_CD_Duongday22kV",
+   "why": "tuyến điện trung thế 22 kV"
+  },
+  {
+   "drawing": "08-",
+   "layer": "H",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Trambienap",
+   "point": "HTKT_CD_Trambienap",
+   "why": "ký hiệu trạm biến áp 22/0,4 kV"
+  },
+  {
+   "drawing": "09-",
+   "layer": "QH-TT",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_TTLL_Tuyencap",
+   "why": "tuyến TTLL quy hoạch (chú giải QH09)"
+  },
+  {
+   "drawing": "09-",
+   "layer": "TTLL-TUYEN CHINH",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_TTLL_Tuyencap_Chinh",
+   "why": "tuyến TTLL từ bưu cục trung tâm (chú giải QH09)"
+  },
+  {
+   "drawing": "09-",
+   "layer": "/^AUDIT_/i",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "point": "HTKT_TTLL_Buudien",
+   "gap": 10,
+   "why": "ký hiệu bưu cục (layer AUDIT do AutoCAD đặt)"
+  },
+  {
+   "layer": "HTKT_TTLL_Tram",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "why": "ký hiệu bưu điện trên sơ đồ nền — điểm lấy ở bản đồ viễn thông"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "0",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Tramcapnuoc",
+   "ifColor": "#0000ff",
+   "maxSize": 60,
+   "point": "HTKT_CN_Tramcapnuoc",
+   "why": "ký hiệu trạm cấp nước (3 trạm)"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "0",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Buudien",
+   "ifColor": "#00cc99",
+   "maxSize": 60,
+   "why": "ký hiệu bưu điện — điểm lấy ở bản đồ viễn thông"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "0",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Chucnang",
+   "maxSize": 50,
+   "why": "ký hiệu công trình chức năng (trường, y tế, chợ, trạm xăng, chùa…) vẽ trên layer 0"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "0",
+   "kind": "polygon",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Chucnang",
+   "maxSize": 50,
+   "why": "ký hiệu công trình chức năng (trường, y tế, chợ, trạm xăng, chùa…) vẽ trên layer 0"
+  },
+  {
+   "layer": "HTKT_GT_Bencang",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KYHIEU_Congtrinh_Benthuy",
+   "point": "HTKT_GT_Benthuy",
+   "gap": 10,
+   "why": "ký hiệu bến thủy (mỏ neo, cạnh chữ \"BẾN THỦY NỘI ĐỊA\", \"BẾN THỦY HÀNG HÓA\")"
+  },
+  {
+   "layer": "/^HTKT_GT_(Nongthon|Duongxa|Duongtinh|Duongquoclo|Noidong|Caotoc)$/i",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "HTKT_GT_Logioi",
+   "maxWidth": 0.5,
+   "why": "lộ giới: hai nét mảnh hai bên tim đường (tim đường là nét rộng 2–28 m)"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "26",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "KYHIEU_Ranhduandiengio",
+   "look": true,
+   "why": "ranh dự án điện gió V2-8, V2-9 — không có lớp tương ứng trong Thông tư 16"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "26",
+   "kind": "text",
+   "action": "keep",
+   "to": "BV_Chu_Chucnang",
+   "why": "tên dự án điện gió"
+  },
+  {
+   "drawing": "QH03",
+   "layer": "XRef",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "why": "nét lẻ"
+  },
+  {
+   "layer": "Sodo_GiaothongVungtinh",
+   "action": "drop",
+   "why": "sơ đồ giao thông vùng tỉnh (nét mảnh tỷ lệ nhỏ) — không phải tuyến của đồ án; tuyến thật ở HTKT_GT_*"
+  },
+  {
+   "layer": "DAT_XD_Ranhkhudancu",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "why": "viền điểm dân cư — vùng đất đã có hatch ở DAT_XD_Khudancu"
+  },
+  {
+   "layer": "/^(DAT_NN_Lammuoi|DAT_NN_Rungsanxuat|DAT_XD_Hatangkythuatkhac)$/i",
+   "kind": "polyline",
+   "action": "keep",
+   "to": "BV_Vienthua",
+   "look": true,
+   "why": "đường viền lẻ không có hatch cùng loại trong ranh — loại đất của khoảnh đã do hatch khác nói rõ"
+  }
+ ]
+}

@@ -105,6 +105,18 @@ export function locateVn2000(x: number, y: number): Vn2000Guess[] {
   return [...byLon0.values()];
 }
 
+/** How far a guess lies from the centre of the province it fits (0 = centre, 1 = edge of its box; the best of the names joined). */
+export function offCentre(g: Pick<Vn2000Guess, 'lng' | 'lat' | 'province'>): number {
+  const names = g.province.split(', ');
+  let best = Infinity;
+  for (const p of FORMER_PROVINCES) {
+    if (!names.includes(p.name)) continue;
+    const [w, s, e, n] = p.bbox;
+    best = Math.min(best, Math.max(Math.abs(g.lng - (w + e) / 2) / ((e - w) / 2), Math.abs(g.lat - (s + n) / 2) / ((n - s) / 2)));
+  }
+  return best;
+}
+
 export interface Vn2000At {
   /** VN-2000, 3° zone, the central meridian of the (former) province containing the point. */
   proj4: string;

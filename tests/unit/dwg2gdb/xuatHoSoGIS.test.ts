@@ -91,7 +91,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
     const province = provinceFromTexts(mainTexts);
     const projectTitle = findPlanTitle(mainTexts) ?? '';
     const at: [number, number] = [(Math.min(...ring.map((p) => p[0])) + Math.max(...ring.map((p) => p[0]))) / 2, (Math.min(...ring.map((p) => p[1])) + Math.max(...ring.map((p) => p[1]))) / 2];
-    const guesses = guessesInProvince(locateVn2000(at[1], at[0]), province);
+    const guesses = guessesInProvince(locateVn2000(at[1], at[0]), province, mainTexts);
     const lon0 = process.env.HS_LON0 ? Number(process.env.HS_LON0) : (guesses[0]?.lon0 ?? 105.5);
     const provinceCode = process.env.HS_PROVINCE_CODE ?? (province ? codeForProvince(province) : null);
     const projectName = cleanProjectName(projectNameFromTexts(mainTexts) ?? 'HoSoGIS');
@@ -232,7 +232,7 @@ describe.skipIf(!IN || !existsSync(IN))('Xuất HoSoGIS từ thư mục bản v�
               // Every error / warning of the groups and classes, so a count above 0 says what it is.
               details: g.datasets.flatMap((d) => [
                 ...d.issues.filter((i) => i.level !== 'info').map((i) => ({ at: d.name, level: i.level, text: i.text, example: i.example })),
-                ...d.classes.flatMap((c) => c.issues.filter((i) => i.level !== 'info').map((i) => ({ at: `${d.name}/${c.name}`, level: i.level, text: i.text, field: i.field, example: i.example }))),
+                ...d.classes.flatMap((c) => [...c.issues, ...c.fields.flatMap((f) => f.issues)].filter((i) => i.level !== 'info').map((i) => ({ at: `${d.name}/${c.name}`, level: i.level, text: i.text, field: i.field, example: i.example }))),
               ]),
             })),
           },

@@ -89,6 +89,7 @@ describe.skipIf(!IN || !existsSync(IN))('Làm sạch bản vẽ theo TT16', () =
     const oneEach = [...new Map(surveys.map((g) => [`${g.name.toLowerCase()} ${docOf.get(g.id)!.doc.entities.length}`, g])).values()];
     const jobs = mains.map((m) => ({ m: { id: m.id, name: m.name, role: m.role }, group: groupOf(m), survey: false }));
     if (oneEach.length) jobs.push({ m: { id: 'ht-xref', name: 'HT_Hien trang tu xref.dwg', role: 'ht-sdd' }, group: oneEach, survey: true });
+    const folderTexts = [...folder.drawings.flatMap((p) => drawingTexts(p.doc)), ...folder.frameTexts];
     const planTexts = mains.flatMap((m) => drawingTexts(docOf.get(m.id)!.doc));
     for (const { m, group, survey } of jobs) {
       const inputs = group.map((g) => { const p = docOf.get(g.id)!; return { id: g.id, name: g.name, doc: p.doc, inside: a.inside.get(g.id)!, color: colors.get(g.id), role: g.role, asBase: !survey && !isHt(m) && isHt(g) }; });
@@ -96,7 +97,7 @@ describe.skipIf(!IN || !existsSync(IN))('Làm sạch bản vẽ theo TT16', () =
       // A survey xref that only holds the base (parcels, spot heights — Lưu Nghiệp Anh) is already the base of the planning maps.
       if (survey && !res.doc.layers.some((l) => !/^(NEN|BV|KYHIEU|XEM)_/.test(l.name))) continue;
       const base = safe(m.name);
-      const titles = MODE === 'clean' ? addTitleBlock(res.doc, m.role, survey ? planTexts : inputs.flatMap((i) => drawingTexts(i.doc))) : [];
+      const titles = MODE === 'clean' ? addTitleBlock(res.doc, m.role, survey ? planTexts : inputs.flatMap((i) => drawingTexts(i.doc)), folderTexts) : [];
       md.push(`## ${m.name}`, '', `${roleById(m.role).label} · ${group.length} tệp (kể cả xref: ${group.filter((g) => g.owner).map((g) => g.name).join(', ') || 'không'}) · đọc ${fmt(res.totals.read)} đối tượng → ${MODE === 'clean' ? `**giữ ${fmt(res.totals.kept)}**, ` : `đề xuất giữ ${fmt(res.totals.kept)}, `}ngoài ranh ${fmt(res.totals.outside)}, bỏ/gộp ${fmt(res.totals.read - res.totals.kept - res.totals.outside)}.`, '');
 
       // The originals, as drawn (xrefs included), and the area they are shown in: the planning boundary plus a margin.

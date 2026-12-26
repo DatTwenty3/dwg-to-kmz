@@ -15,6 +15,7 @@ import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseDwg, parseDxf } from '@/lib/cad';
 import { analyzeDrawings, buildFeatures, cadLayerData, cadSource, colorContexts, initialMapping, loadFolder } from '@/lib/dwg2gdb';
+import { multiArea } from '@/lib/dwg2gdb/overlap';
 import { WASM_DIR } from '../fixtures';
 
 const RAW = process.env.GATE_RAW ?? '';
@@ -46,7 +47,10 @@ async function summarize(root: string) {
   // "Đường N3" are not counted: the legend of the other maps repeats "Đường giao thông…", which the clean drawing rightly leaves out.)
   const names = txt.filter((f) => /^(cao toc|quoc lo|tinh lo|huong lo|(ql|dt)\.? ?\d)/i.test(f.properties.chu.trim().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd'))).length;
   const unknown = [...mapping].filter(([, v]) => (v as { unknown?: boolean }).unknown).map(([k]) => k.replace(/\u0001/g, ' · '));
-  return { classes, dots: pts, signs, names, unknown, boundary: a.boundary?.ring?.length ?? 0 };
+  // The outline written to the gdb, not only the one detected: everything is clipped to it (Vinh Kim: a wind farm was united with it).
+  const ranh = built.classes.find((c) => c.target === 'QuyHoach/ViTriRanhGioi/RanhGioiQuyHoach_A');
+  const ha = (ranh?.features ?? []).reduce((t, f) => t + multiArea(f.geometry.coordinates as number[][][][]), 0) / 1e4;
+  return { ha, classes, dots: pts, signs, names, unknown, boundary: a.boundary?.ring?.length ?? 0 };
 }
 
 const MUST = /GiaoThong|CapDien|CapNuoc|ThoatNuoc|ThongTin|RanhGioi|TenDonViHanhChinh|ChiGioiDuongDo/;
@@ -72,6 +76,7 @@ describe.skipIf(!RAW || !CLEAN || !existsSync(RAW) || !existsSync(CLEAN))('Cổn
     writeFileSync(`node_modules/.cache/clean-gate-${CLEAN.replace(/[^\w]+/g, '_')}.txt`, lines.join('\n'));
     console.log(lines.join('\n'));
     expect(clean.boundary).toBe(raw.boundary);
+    expect(Math.abs(clean.ha - raw.ha), `ranh ghi vào gdb: gốc ${raw.ha.toFixed(1)} ha · sạch ${clean.ha.toFixed(1)} ha`).toBeLessThan(raw.ha * 0.005 + 0.01);
     expect(clean.unknown, 'layer chưa nhận ra').toEqual([]);
     // The raw folder may keep a copy of the boundary drawn with another line type (Hàm Giang: "QH_Ranh giới huyện", whose dots
     // are closer) while the clean folder keeps the copy with the planning-boundary line type: "chấm ranh" in chap-nhan-lech.json.

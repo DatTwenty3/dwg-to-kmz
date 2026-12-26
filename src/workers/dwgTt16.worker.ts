@@ -201,7 +201,7 @@ async function load(files: { path: string; file: File }[], run: number) {
   const mainTexts = [...parsed.filter((p) => !p.owner).flatMap((p) => drawingTexts(p.doc)), ...folder.frameTexts];
   const province = provinceFromTexts(mainTexts);
   const projectTitle = findPlanTitle(mainTexts);
-  if (at) guesses = guessesInProvince(locateVn2000(at[1], at[0]), province);
+  if (at) guesses = guessesInProvince(locateVn2000(at[1], at[0]), province, mainTexts);
   post({
     type: 'loaded',
     drawings: analysis.drawings,

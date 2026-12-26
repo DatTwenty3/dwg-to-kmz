@@ -26,13 +26,16 @@ export interface RoadName {
 }
 
 /** Rank keys; the labels differ between the geodatabases ("Quốc lộ" in HienTrang, "Đường quốc lộ" in QuyHoach). */
-export type RoadRank = 'caoToc' | 'quocLo' | 'tinh' | 'huyen' | 'khuVuc';
+export type RoadRank = 'caoToc' | 'quocLo' | 'tinh' | 'huyen' | 'khuVuc' | 'xa' | 'noiDong' | 'nongThon';
 const LOAI_LABELS: Record<RoadRank, string[]> = {
   caoToc: ['Đường cao tốc'],
   quocLo: ['Đường quốc lộ', 'Quốc lộ'],
   tinh: ['Đường tỉnh'],
   huyen: ['Đường huyện', 'Đường huyện\nĐường huyện'],
   khuVuc: ['Đường khu vực'],
+  xa: ['Đường trục xã'],
+  noiDong: ['Đường nội đồng'],
+  nongThon: ['Giao thông nông thôn'],
 };
 const CAP_LABELS: Record<RoadRank, string[]> = {
   caoToc: ['Đường cao tốc'],
@@ -40,6 +43,10 @@ const CAP_LABELS: Record<RoadRank, string[]> = {
   tinh: ['Đường tỉnh'],
   huyen: ['Đường huyện'],
   khuVuc: ['Đường cấp khu vực'],
+  xa: ['Đường xã'],
+  // The template has no level for these two: capDuong stays empty.
+  noiDong: [],
+  nongThon: [],
 };
 export const SURFACE = { dat: 'Đất', nhua: 'Nhựa', beTong: 'Bê tông', da: 'Đá, sỏi' } as const;
 
@@ -86,6 +93,13 @@ export function parseRoadText(raw: string): RoadName | null {
   const bracket = /\(([^)]*)\)/.exec(text);
   const main = text.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
   const noteSurface = bracket ? surfaceOf(foldText(bracket[1])) : null;
+  // "QL53-NGUYỄN THIỆN THÀNH (ĐƯỜNG NHỰA)", "ĐT.912 - ĐI XÃ CẦU NGANG", "QL.53 ĐI P.TRÀ VINH": the route, then its street
+  // name or where it goes (Vinh Kim, Nhị Trường) — the route is the name.
+  const route = /^((?:QL|ĐT|TL|ĐH|HL)\.?\s?\d+[A-Z]?)(?:\s*[-–]\s*|\s+(?=ĐI\s|HƯỚNG\s))\p{L}.+$/iu.exec(main.normalize('NFC'));
+  if (route) {
+    const inner = parseRoadText(route[1]);
+    if (inner?.name) return { ...inner, surface: noteSurface };
+  }
   const f = foldText(main);
   if (!f || NOT_A_ROAD.test(f) || /\d\s?m$|l\s?=/.test(f)) return null;
   const out = (name: string | null, rank: RoadRank | null): RoadName => ({ name, rank, surface: noteSurface });
@@ -171,6 +185,10 @@ export function layerRank(compact: string): RoadRank | null {
   if (/duongtinh|^dtinh$|tinhlo/.test(compact)) return 'tinh';
   if (/duonghuyen|huyenlo/.test(compact)) return 'huyen';
   if (/duongkhuvuc/.test(compact)) return 'khuVuc';
+  // Nhị Trường, Vinh Kim: HTKT_GT_Duongxa, HTKT_GT_Noidong, HTKT_GT_Nongthon.
+  if (/duong(truc)?xa(?![a-z])/.test(compact)) return 'xa';
+  if (/(gt|giaothong|duong)noidong/.test(compact)) return 'noiDong';
+  if (/(gt|giaothong|duong)nongthon/.test(compact)) return 'nongThon';
   return null;
 }
 
@@ -181,6 +199,9 @@ export function roadPhanLoai(compact: string): string | null {
     [/htktgtquyhoach/, 'Đường quy hoạch'],
     [/htktgtnongthon/, 'Giao thông nông thôn'],
     [/duongkhuvuc/, 'Đường khu vực'],
+    [/duong(truc)?xa(?![a-z])/, 'Đường xã'],
+    [/(gt|giaothong|duong)noidong/, 'Đường nội đồng'],
+    [/giaothongnongthon|duongnongthon/, 'Giao thông nông thôn'],
     [/heduong/, 'Hệ thống đường'],
     [/duonghientrangmorong/, 'Đường hiện trạng mở rộng'],
     [/longduong/, 'Lòng đường'],

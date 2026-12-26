@@ -54,7 +54,7 @@ describe.skipIf(!MODE)('Đối chiếu gốc ↔ sạch', () => {
         if (e.kind === 'text') texts.set(e.text, (texts.get(e.text) ?? 0) + 1);
       }
       const top = [...texts].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([t, n]) => `${t}×${n}`).join(' | ');
-      out.push(`LAYER ${layer}: ${JSON.stringify(kinds)}${widths.length ? ` w=${Math.min(...widths)}..${Math.max(...widths)}` : ''} lt=[${[...types].join(',')}]${top ? `\n  ${top}` : ''}`);
+      out.push(`LAYER ${layer}: ${JSON.stringify(kinds)}${widths.length ? ` w=${widths.reduce((a, b) => Math.min(a, b))}..${widths.reduce((a, b) => Math.max(a, b))}` : ''} lt=[${[...types].join(',')}]${top ? `\n  ${top}` : ''}`);
     }
     writeFileSync(env('CMP_OUT') || 'scan.txt', out.join('\n'));
     expect(out.length).toBeGreaterThan(0);

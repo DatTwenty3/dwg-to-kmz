@@ -216,3 +216,22 @@ Lưới tọa độ (đường thẳng đúng trục, cách đều 1.000/2.000 m
 - **Xref hiện trạng nằm dưới bản quy hoạch** (`XR_hientrang…`, `Xr_Khao sat…`): cleaner giữ nó làm nền `NEN_Hientrang_*` ở bản quy hoạch và ghi riêng một bản đồ `HT_Hien trang tu xref_TT16.dxf` để `HienTrang.gdb` có dữ liệu.
 - **Hồ sơ mới không gửi lại bản hiện trạng**: dùng lại DXF hiện trạng đã sạch của lần trước (cùng ranh), sửa tên layer theo bài học mới, và nói rõ với người dùng.
 - **Chú thích có mũi tên (MULTILEADER)**: chữ của chú thích được giữ, đường dẫn ra layer `KYHIEU_Duongdan` (vẽ từ đầu mũi tên tới chữ). Web app dùng nó để biết tên đứng ngoài lô thuộc về lô nào — đừng bỏ layer này như rác.
+
+## Thêm từ hồ sơ Nhị Trường, Vinh Kim (12/2026; mẫu `vi-du-quyet-dinh-nhi-truong.json`, `vi-du-quyet-dinh-vinh-kim.json`)
+
+| Layer | Thật ra là | Quyết định |
+|---|---|---|
+| `HTKT_GT_Duongtinh/Duongxa/Nongthon/Noidong/Quoclo` | nét rộng 2–60 m = tim đường, hai nét mảnh hai bên = **lộ giới** | `maxWidth: 0.5` → `HTKT_GT_Logioi` (web app: `ChiGioiDuongDo_L`); bản hiện trạng → `HTKT_GT_Longduong` |
+| `HTKT_CD_Tuyen 110/220/500 kV` kiểu nét `HIDDEN` | hai mép hành lang an toàn, tim tuyến là nét liền | `ifLine: hidden` → `HTKT_CD_Hanhlangantoan` (`HanhLangAnToan_L`) |
+| `0` trên bản cấp nước, nét `DASHDOT` | **toàn bộ ống cấp nước** (web app bản thô bỏ hoặc đọc thành đường) | `ifLine` → `HTKT_CN_Ongcapnuoc` |
+| `0`, `H`, `AUDIT_…` theo màu/độ rộng | ký hiệu trạm biến áp (đỏ), trạm cấp nước (xanh), bưu điện `#00cc99`, trạm xử lý nước thải | `KYHIEU_Congtrinh_*` + `point` |
+| `TH_Cống thoát nước chung` ≤ 25 m | ngoặc miệng xả, không phải đoạn cống | `maxSize: 25` + `point: HTKT_TN_Miengxa_Nuocmua` |
+| `TRU PHAT SONG` (chữ) | chữ viết ngay tại vị trí trụ, không có ký hiệu | `kind: text` + `point: HTKT_TTLL_TramBTS` (chữ cũng thành điểm khi quyết định ghi rõ `kind: text`) |
+| `GT-mat cat` | mũi tên + số của ký hiệu mặt cắt (404 hatch từng thành "Lòng đường") | `KYHIEU_Matcat` trên bản giao thông, bỏ ở bản khác |
+| `Sodo_GiaothongVungtinh`, `35`, `26` | sơ đồ vùng tỉnh, nền chép sang mọi bản hạ tầng | bỏ |
+
+- **Xref đọc ra 0 đối tượng là lỗi đọc, không phải xref rỗng**: LibreDWG (mã 64/68) có khi mất bản ghi `*Model_Space` dù đã giải mã đủ đối tượng. Bộ đọc nay tự khôi phục (`recoverModelSpace`), nhưng bản kiểm kê ghi xref nặng vài MB mà 0 đối tượng thì phải dừng lại tìm nguyên nhân.
+- **Bản đồ mang tên xref** (`XREF-…-QH03-SO DO TO CHUC KHONG GIAN`): tên có "sơ đồ/bản đồ" + loại bản đồ mà hồ sơ không có bản nào khác thì nó là một bản đồ riêng (ở Vinh Kim: nơi duy nhất có quy hoạch sử dụng đất).
+- **`Xref_KSHT` / `KSCT` / `Khao sat`** là khảo sát hiện trạng → `HienTrang`, kể cả khi bản đồ quy hoạch nạp nó.
+- **Bản sử dụng đất không ghi năm** nằm cạnh bản 2030 và 2050 là bản nháp: chỉ dùng năm cuối.
+- Số 3 chữ số trên `Defpoints` không phải biển số tuyến: ghi vào `chap-nhan-lech.json`.

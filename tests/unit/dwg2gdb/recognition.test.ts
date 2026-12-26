@@ -1,6 +1,8 @@
 // What the machine learns, the boundary of the plan and the hatches on layers that mean nothing (synthetic drawings).
 import { describe, expect, it } from 'vitest';
 import type { CadDocument, CadEntity, Vec2 } from '@/lib/cad/types';
+import type { GisFeature } from '@/lib/dwg2gdb/features';
+import { crossingOutlines } from '@/lib/dwg2gdb/overlap';
 import { aciHex, analyzeDrawings, buildFeatures, colorContexts, compactName, emptyTemplate, initialMapping, mergeTemplate, readTemplate, templateDecisions, type GeomKind, type RoleId } from '@/lib/dwg2gdb';
 
 const X0 = 590_000;
@@ -71,7 +73,7 @@ describe('the boundary of the plan', () => {
     expect(a.boundary?.layer).toBe(layer);
     expect(initialMapping(a, null).get(row(a, layer, 'L').key)?.target).toMatch(/RanhGioiQuyHoach_A$/);
   });
-  it.each(['Ranh quy hoạch đã duyệt', 'RANH QH LAN CAN'])('not %s', (layer) => {
+  it.each(['Ranh quy hoạch đã duyệt', 'RANH QH LAN CAN', 'RANH DU AN DIEN GIO', 'KYHIEU_Ranhduandiengio'])('not %s', (layer) => {
     expect(analyze(doc([QH, line(layer, outline(2000, 2000, 1000), true), ...lots])).boundary).toBeNull();
   });
   it('by its line type on a layer with any name', () => {
@@ -86,6 +88,22 @@ describe('the boundary of the plan', () => {
     expect(land?.features.length).toBeGreaterThan(0);
     expect(built.classes.some((c) => /RanhGioiQuyHoach_A$/.test(c.target))).toBe(false);
     expect(built.notes.join(' ')).toMatch(/Không tìm thấy ranh lập quy hoạch/);
+  });
+  it('the outline of a project that runs out of the plan is not united with the boundary; a separate zone stays', () => {
+    // Vinh Kim: a wind farm half outside the commune made the planning area 6.278 ha instead of 5.668 ha.
+    const plan = outline(2000, 2000, 1000);
+    const build = (other: Vec2[]) => {
+      const d = doc([QH, line('BV_Rg_Lapquyhoach', plan, true), line('RANH DU AN', other, true), ...lots]);
+      const a = analyze(d);
+      const built = buildFeatures([{ id: 'd1', name: 'QH06.dwg', doc: d, inside: d.entities.map(() => true), color: colorContexts(a).get('d1') }] as never, initialMapping(a, null), { boundary: a.boundary!.ring, sourceInGhiChu: false });
+      return { n: built.classes.find((c) => /QuyHoach_A$/.test(c.target))!.features.length, notes: built.notes.join(' ') };
+    };
+    const crossing = build(outline(2900, 2000, 500));
+    expect(crossing.n).toBe(1);
+    expect(crossing.notes).toMatch(/Bỏ 1 vùng khỏi RanhGioiQuyHoach_A/);
+    const zone = (points: Vec2[]) => ({ geometry: { type: 'MultiPolygon', coordinates: [[[...points, points[0]]]] } }) as unknown as GisFeature;
+    const ring = [...plan, plan[0]];
+    expect(crossingOutlines([zone(plan), zone(outline(4000, 2000, 500)), zone(outline(2000, 2000, 300))], ring)).toEqual([]);
   });
   it('an outline round all the land on an unnamed layer is proposed, not taken', () => {
     const a = analyze(doc([QH, line('13-net dam', outline(2000, 2000, 1000), true), ...lots]));

@@ -52,3 +52,14 @@ describe.skipIf(!existsSync(AN_PHU_TAN))('An Phú Tân QH02 (owner file, not com
     expect(d.entities.filter((e) => e.kind === 'polygon').length).toBeGreaterThan(7000);
   });
 });
+
+// LibreDWG reports 64/68 on this file and loses the *Model_Space record: it used to read as a drawing without entities.
+const VINH_KIM = 'dwg_to_gdb/VK - CAD-HA TANG_XUAT HO SO (16.12)/VK - CAD-HA TANG_XUAT HO SO (16.12)/XRef_Xa Vinh Kim.dwg';
+describe.skipIf(!existsSync(VINH_KIM))('a drawing whose model space record cannot be decoded (owner file, not committed)', () => {
+  it('still gives its entities, the planning boundary among them', async () => {
+    const b = readFileSync(VINH_KIM);
+    const d = await parseDwg(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, { wasmBaseUrl: WASM_DIR });
+    expect(d.entities.length).toBeGreaterThan(50000);
+    expect(d.entities.some((e) => /lapquyhoach/i.test(e.layer))).toBe(true);
+  });
+});

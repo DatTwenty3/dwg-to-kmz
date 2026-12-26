@@ -31,6 +31,8 @@ export function adminName(raw: string): { name: string; kind: string } | null {
     const m = re.exec(up);
     if (!m) continue;
     // "BẢN ĐỒ VỊ TRÍ", "BẢN VẼ SỐ 5" are no villages.
+    // "TT. DƯỠNG SINH", "TT Y TẾ": trung tâm, not thị trấn.
+    if (/^TT/.test(m[0]) && /^(DƯỠNG (SINH|LÃO)|Y TẾ|VĂN HÓA|VĂN HOÁ|THỂ (DỤC|THAO)|TDTT|VHTT|THƯƠNG MẠI|DỊCH VỤ|HÀNH CHÍNH|GIÁO DỤC|HỌC TẬP|DẠY NGHỀ|NUÔI DƯỠNG|BẢO TRỢ|ĐIỀU DƯỠNG|KHU VỰC|XÃ|PHƯỜNG|ẤP|LOGISTICS?|ĐÀO TẠO|NGHIÊN CỨU|KHUYẾN NÔNG|SINH HOẠT|HỘI NGHỊ|TRIỂN LÃM|CHÍNH TRỊ|PHỤC (VỤ|HỒI)|KỸ THUẬT)( |$)/.test(up.slice(m[0].length).trim())) return null;
     if (kind === 'Bản' && /^(ĐỒ|VẼ|SAO|KÊ|THUYẾT|TIN|QUYỀN|CHẤT|ĐĂNG)(\s|$)/.test(up.slice(m[0].length))) return null;
     if (/\p{L}{2}/u.test(up.slice(m[0].length)) || /^\p{L}/u.test(up.slice(m[0].length)) || NUMBERED_UNIT.test(up)) return { name, kind };
   }

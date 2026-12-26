@@ -191,3 +191,20 @@ describe('a route drawn as one wide dashed line on a layer called "TEXT"', () =>
     expect(suggestRow(plain, 'qh-sdd', rows).target).toBeNull();
   });
 });
+
+describe('Vinh Kim, Nhị Trường', () => {
+  it('a route followed by its street name or by where it goes is that route', () => {
+    expect(parseRoadText('QL53-NGUYỄN THIỆN THÀNH (ĐƯỜNG NHỰA)')).toMatchObject({ name: 'Quốc lộ 53', rank: 'quocLo', surface: 'Nhựa' });
+    expect(parseRoadText('ĐT.912 - ĐI XÃ CẦU NGANG')).toMatchObject({ name: 'Đường tỉnh 912', rank: 'tinh' });
+    expect(parseRoadText('QL.53 ĐI P.TRÀ VINH')).toMatchObject({ name: 'Quốc lộ 53' });
+    expect(parseRoadText('CAO TỐC TRÀ VINH - HỒNG NGỰ')).toMatchObject({ rank: 'caoToc' });
+  });
+  it('the layer names the commune, field and rural roads; both domains have a code for them', () => {
+    expect(['htktgtduongxa', 'htktgtnoidong', 'htktgtduongnoidong', 'htktgtgiaothongnongthon', 'duongxang'].map(layerRank)).toEqual(['xa', 'noiDong', 'noiDong', 'nongThon', null]);
+    for (const db of ['HienTrang', 'QuyHoach']) {
+      expect(roadFields(db, { rank: 'xa' })).toEqual({ loaiDuong: '6', capDuong: '5' });
+      expect(roadFields(db, { rank: 'noiDong' })).toEqual({ loaiDuong: '17' });
+      expect(roadFields(db, { rank: 'nongThon' })).toEqual({ loaiDuong: '22' });
+    }
+  });
+});

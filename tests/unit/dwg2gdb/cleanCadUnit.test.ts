@@ -91,6 +91,8 @@ describe('title block', () => {
     expect(a.entities.every((e) => e.layer === 'BV_Ten_Banve' && e.kind === 'text')).toBe(true);
     const b = doc();
     expect(addTitleBlock(b, 'qh-sdd', ['BẢN ĐỒ ĐỊNH HƯỚNG PHÁT TRIỂN KHÔNG GIAN'])).toEqual(['BẢN ĐỒ QUY HOẠCH SỬ DỤNG ĐẤT']);
+    // the plan title and the province come from another sheet of the folder when this one has none (Nhị Trường)
+    expect(addTitleBlock(doc(), 'qh-sdd', [], ['QUY HOẠCH CHUNG XÃ NHỊ TRƯỜNG', 'TỈNH VĨNH LONG'])).toEqual(['BẢN ĐỒ QUY HOẠCH SỬ DỤNG ĐẤT', 'QUY HOẠCH CHUNG XÃ NHỊ TRƯỜNG', 'TỈNH VĨNH LONG']);
   });
 });
 
@@ -345,5 +347,24 @@ describe('symbols, road names and sign frames (Long Hiệp)', () => {
     expect(big.doc.entities.filter((e) => e.layer === 'KYHIEU_Congtrinh_Bienso')).toHaveLength(1);
     const off = cleanDocument([input(doc([diamond(500, 500, 133), text('915C', 600, 500, 0, 'TEXT')]), [1, 1])], new Map(), ring);
     expect(off.doc.entities.filter((e) => e.layer === 'KYHIEU_Congtrinh_Bienso')).toHaveLength(0);
+  });
+});
+
+describe('decisions: line type, a text as the symbol (Vinh Kim)', () => {
+  const input = (entities: CadEntity[]) => [{ id: 'a', name: 'QH07.dwg', doc: { units: 'm', crs: null, layers: [], entities, bbox: [[0, 0], [1, 1]], warnings: [] } as CadDocument, inside: new Uint8Array(entities.length).fill(1), role: 'qh-nuoc' as const }];
+  it('ifLine picks the pipes out of layer 0 by their line type', () => {
+    const pl = (lineType: string | undefined, y: number): CadEntity => ({ kind: 'polyline', layer: '0', color: '#00ffff', points: [[0, y], [900, y]], closed: false, ...(lineType ? { lineType } : {}) });
+    const r = cleanDocument(input([pl('DASHDOT', 1), pl('HIDDEN', 2), pl(undefined, 3)]), new Map(), null, [
+      { layer: '0', kind: 'polyline', ifLine: '^dashdot', action: 'keep', to: 'HTKT_CN_Ongcapnuoc', why: 'ống cấp nước' },
+      { layer: '0', action: 'drop', why: 'nháp' },
+    ]);
+    expect(r.doc.entities.map((e) => e.layer)).toEqual(['HTKT_CN_Ongcapnuoc']);
+    expect(r.doc.entities[0]).toMatchObject({ lineType: 'DASHDOT' });
+  });
+  it('a text gives a point only when the decision names texts ("trụ phát sóng" written at the mast)', () => {
+    const t: CadEntity = { kind: 'text', layer: 'TRU PHAT SONG', color: '#ffffff', text: 'trụ phát sóng', position: [40, 50], height: 2, rotation: 0, hAlign: 'left', vAlign: 'baseline' };
+    const run = (kind?: 'text') => cleanDocument(input([t]), new Map(), null, [{ layer: 'TRU PHAT SONG', kind, action: 'keep', to: 'HTKT_TTLL_Ghichu', point: 'HTKT_TTLL_TramBTS', why: 'trụ' }]).doc.entities.filter((e) => e.kind === 'point');
+    expect(run('text')).toMatchObject([{ layer: 'HTKT_TTLL_TramBTS', position: [40, 50] }]);
+    expect(run()).toHaveLength(0);
   });
 });

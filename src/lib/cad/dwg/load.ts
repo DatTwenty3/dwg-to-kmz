@@ -45,6 +45,46 @@ export interface DwgReadResult {
   version: string | undefined;
 }
 
+const isModel = (name: unknown) => /^\*model_space$/i.test(String(name));
+const isPaper = (name: unknown) => /^\*paper_space/i.test(String(name));
+
+/**
+ * LibreDWG sometimes cannot decode the *Model_Space block record (error 64, VALUEOUTOFBOUNDS) although it decoded every
+ * entity: the drawing then converts to nothing, silently (hồ sơ Nhị Trường, Vinh Kim: xrefs of 84.687 and 57.271
+ * entities, the planning boundary among them, read as 0). Convert once more with the paper space record standing in for
+ * the lost one, which makes the library hand it every entity without an owner, and keep those that say "model space".
+ */
+function recoverModelSpace(lib: LibreDwgEx, ptr: number, db: DwgDatabase): void {
+  const records = db.tables.BLOCK_RECORD.entries;
+  if (records.some((r) => isModel(r.name))) return;
+  const standIn = records.find((r) => isPaper(r.name));
+  if (!standIn) return;
+  const MODEL_SPACE = 2; // Dwg_Object_Entity.entmode
+  const patched = Object.create(lib) as LibreDwgEx;
+  let used = false;
+  patched.dwg_entity_block_header_get_block = (item) => {
+    const block = lib.dwg_entity_block_header_get_block(item);
+    if (used || !isPaper(block.name)) return block;
+    used = true;
+    return { ...block, name: '*Model_Space' };
+  };
+  // Entities of blocks, attributes, vertices (entmode ≠ 2) are not model space content: hide them from the search.
+  patched.dwg_object_get_supertype = (obj) => {
+    const type = lib.dwg_object_get_supertype(obj);
+    if ((type as number) !== 0) return type;
+    const entity = lib.dwg_object_to_entity(obj);
+    return entity && lib.dwg_object_entity_get_entmode(entity) === MODEL_SPACE ? type : (1 as typeof type);
+  };
+  const again = lib.convert.call(patched, ptr) as DwgDatabase;
+  const found = again.tables.BLOCK_RECORD.entries.find((r) => isModel(r.name));
+  if (!found) return;
+  const paper = new Set(standIn.entities.map((e) => e.handle));
+  const entities = found.entities.filter((e) => !paper.has(e.handle));
+  if (!entities.length) return;
+  records.push({ ...found, handle: '', entities });
+  for (const e of entities) db.entities.push(e);
+}
+
 let fileCounter = 0;
 
 interface RawReadResult {
@@ -96,6 +136,7 @@ export function readDwg(lib: LibreDwgEx, data: ArrayBuffer): DwgReadResult {
       version = undefined;
     }
     const db = lib.convert(ptr);
+    recoverModelSpace(lib, ptr, db);
     return { db, errorCode, codepage, version };
   } finally {
     lib.dwg_free(ptr);

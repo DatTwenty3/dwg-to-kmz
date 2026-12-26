@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parseDwg } from '@/lib/cad';
 import type { CadDocument, CadEntity, XrefInsert } from '@/lib/cad/types';
 import { analyzeDrawings, loadFolder } from '@/lib/dwg2gdb';
+import { isSurveyXref, xrefSheetRole } from '@/lib/dwg2gdb/xrefs';
 import { WASM_DIR } from '../fixtures';
 
 const line = (layer: string): CadEntity => ({ kind: 'polyline', layer, color: '#ffffff', points: [[0, 0], [1, 1]], closed: false });
@@ -122,4 +123,37 @@ describe.skipIf(!existsSync(DON_CHAU))('Đôn Châu dossier (real files)', () =>
     // The only map of the dossier holds the land use of the plan: its hatches are land use, and the xrefs follow.
     expect(a.drawings.map((d) => d.role)).toEqual(['qh-sdd', 'qh-sdd', 'qh-sdd']);
   }, 120_000);
+});
+
+describe('surveys, sheets named like xrefs, drafts without a year (Nhị Trường, Vinh Kim)', () => {
+  it('knows a survey and a map sheet by the xref name', () => {
+    expect(['Xr_Khao sat.dwg', 'Xref_KSHT XA NHI TRUONG 5000.dwg', 'Xref_KSCT VINH KIM.dwg', 'XRef_Xa Vinh Kim.dwg', 'Xref_KS.dwg'].map(isSurveyXref)).toEqual([true, true, true, false, false]);
+    expect(xrefSheetRole('XREF-VinhKim-QH03-SO DO TO CHUC KHONG GIAN_V1.1.dwg')).toBe('qh-ktcq');
+    expect(xrefSheetRole('Xr_nen giao thong.dwg')).toBeNull();
+  });
+  it('a sheet named like an xref is a drawing of its own; the survey it loads is the existing state', async () => {
+    const sheet = 'XREF-QH03-SO DO TO CHUC KHONG GIAN.dwg';
+    const docs = new Map<string, CadDocument>([
+      ['05-BAN DO GIAO THONG.dwg', doc([line('A')], [ins(sheet.replace('.dwg', ''))])],
+      [sheet, doc([line('B')], [ins('Xref_KSCT XA')])],
+      ['Xref_KSCT XA.dwg', doc([line('NHA')])],
+    ]);
+    const folder = await loadFolder([...docs.keys()].map((n) => input(n)), async (f) => docs.get(f.name)!);
+    const roles = Object.fromEntries(analyzeDrawings(folder.drawings).drawings.map((d) => [d.name, d]));
+    expect(folder.drawings.find((d) => d.name === sheet)?.owner).toBeUndefined();
+    expect(roles[sheet].role).toBe('qh-ktcq');
+    expect(roles['Xref_KSCT XA.dwg'].role).toBe('ht-sdd');
+  });
+  it('a survey keeps the existing state when the sheet that loads it is read as the land-use map', () => {
+    const land: CadEntity[] = Array.from({ length: 30 }, (_, i) => ({ kind: 'polygon', layer: 'DAT_NN_Tronglua', color: '#00ff00', fillOpacity: 0.4, rings: [[[i, 0], [i + 1, 0], [i + 1, 1]]] }));
+    const a = analyzeDrawings([
+      { id: 'm', name: 'QH03 SO DO TO CHUC KHONG GIAN.dwg', path: 'm', doc: doc(land) },
+      { id: 's', name: 'Xref_KSCT.dwg', path: 's', doc: doc([line('NHA')]), owner: { id: 'm', name: 'QH03', role: 'ht-sdd' } },
+    ] as Parameters<typeof analyzeDrawings>[0]);
+    expect(a.drawings.map((d) => d.role)).toEqual(['qh-sdd', 'ht-sdd']);
+  });
+  it('a land-use map without a year is the draft of the staged ones: the last stage is used', () => {
+    const a = analyzeDrawings(['04-BAN DO SU DUNG DAT QUY HOACH.dwg', '04A-BAN DO SU DUNG DAT QUY HOACH_NAM 2030.dwg', '04B-BAN DO SU DUNG DAT QUY HOACH_NAM 2050.dwg'].map((name, i) => ({ id: `${i}`, name, path: name, doc: doc([line('A')]) })) as Parameters<typeof analyzeDrawings>[0]);
+    expect(a.drawings.map((d) => d.included)).toEqual([false, false, true]);
+  });
 });
